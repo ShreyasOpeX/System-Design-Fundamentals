@@ -1,5 +1,21 @@
 # Distributed Lock
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    A[Worker A] --> L[Lock / Lease Service]
+    B[Worker B] --> L
+    L --> R[(Redis / Coordination Store)]
+    L -->|grant| A
+    L -->|reject / wait| B
+    A --> CS[Critical Section]
+    CS --> DB[(Shared Resource)]
+    A --> REL[Release / Renew]
+    REL --> L
+```
+
+
 ## Problem
 Multiple processes may attempt the same exclusive operation. A distributed lock coordinates ownership.
 

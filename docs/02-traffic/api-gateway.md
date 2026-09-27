@@ -1,5 +1,23 @@
 # API Gateway
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Client] --> LB[Load Balancer]
+    LB --> GW[API Gateway]
+    GW --> AUTH[AuthN / AuthZ]
+    GW --> RL[Rate Limiter]
+    GW --> ROUTE[Routing / Validation]
+    ROUTE --> U[User Service]
+    ROUTE --> O[Order Service]
+    ROUTE --> P[Payment Service]
+    U --> DB[(Databases)]
+    O --> DB
+    P --> PG[Payment Provider]
+```
+
+
 ## What is it?
 
 An API Gateway is the centralized entry point for client traffic.

@@ -1,5 +1,19 @@
 # Distributed ID Generator
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Client Request] --> S[Service Instance]
+    S --> GEN[ID Generator]
+    GEN --> W[Worker / Node ID]
+    GEN --> CLK[Timestamp]
+    GEN --> SEQ[Sequence Counter]
+    GEN --> ID[Unique ID]
+    ID --> DB[(Database)]
+```
+
+
 ## Problem
 Many services need unique IDs without asking one central database sequence for every ID.
 

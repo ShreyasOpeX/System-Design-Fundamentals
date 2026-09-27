@@ -1,5 +1,22 @@
 # URL Shortener — HLD
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Client] --> CDN[CDN / Edge Cache]
+    CDN --> LB[Load Balancer]
+    LB --> API[URL Service]
+    API --> R[(Redis Cache)]
+    API --> DB[(URL Database)]
+    API --> ID[ID / Short-Code Generator]
+    API --> EVT[Click Event]
+    EVT --> Q[Kafka / Queue]
+    Q --> A[Analytics Workers]
+    A --> AD[(Analytics Store)]
+```
+
+
 ## Requirements
 Create short URL, redirect, high read throughput, durable mapping. Optional: expiration, custom aliases, analytics, authentication.
 

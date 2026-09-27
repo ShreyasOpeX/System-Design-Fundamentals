@@ -1,5 +1,19 @@
 # Caching
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Client] --> APP[Application]
+    APP --> R[(Redis Cache)]
+    R -->|HIT| APP
+    R -->|MISS| DB[(Database)]
+    DB --> R
+    APP --> C
+    R -. invalidation / TTL .-> R
+```
+
+
 ## What is caching?
 Caching stores data closer to the code that needs it so repeated requests avoid expensive work or distant storage.
 

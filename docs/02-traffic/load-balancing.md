@@ -1,5 +1,21 @@
 # Load Balancing
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Clients] --> G[Global Traffic Manager]
+    G --> LB[Load Balancer]
+    LB --> A[Service A]
+    LB --> B[Service B]
+    LB --> C2[Service C]
+    HC[Health Checks] -.-> LB
+    A --> D[(Shared Data)]
+    B --> D
+    C2 --> D
+```
+
+
 ## What is it?
 
 A load balancer distributes incoming traffic across multiple backend instances.

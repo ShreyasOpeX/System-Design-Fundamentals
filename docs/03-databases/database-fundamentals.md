@@ -1,5 +1,19 @@
 # Database Fundamentals
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    APP[Application] --> POOL[Connection Pool]
+    POOL --> DB[(Primary Database)]
+    DB --> WAL[Write-Ahead Log]
+    DB --> REP[(Replica)]
+    DB --> BAK[(Backup / Snapshot)]
+    APP --> TX[Transaction Boundary]
+    TX --> DB
+```
+
+
 ## SQL vs NoSQL
 
 ### Relational / SQL

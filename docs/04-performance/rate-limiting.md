@@ -1,5 +1,19 @@
 # Rate Limiting
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Clients] --> LB[Load Balancer]
+    LB --> GW[API Gateway]
+    GW --> RL[Rate Limiter]
+    RL --> R[(Redis)]
+    R --> RL
+    RL --> S[Backend Services]
+    S --> DB[(Database)]
+```
+
+
 ## What is it?
 Rate limiting controls how many requests an identity can make. Identity can be user, IP, API key, tenant, endpoint, or the whole system.
 

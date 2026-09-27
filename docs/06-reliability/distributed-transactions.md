@@ -1,5 +1,23 @@
 # Distributed Transactions
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Client] --> O[Orchestrator]
+    O --> S1[Service A]
+    O --> S2[Service B]
+    O --> S3[Service C]
+    S1 --> DB1[(DB A)]
+    S2 --> DB2[(DB B)]
+    S3 --> DB3[(DB C)]
+    O --> EVT[Events / Compensation]
+    EVT --> S1
+    EVT --> S2
+    EVT --> S3
+```
+
+
 ## Problem
 Checkout may touch Order, Inventory, and Payment services. A local DB transaction cannot atomically cover independent services.
 

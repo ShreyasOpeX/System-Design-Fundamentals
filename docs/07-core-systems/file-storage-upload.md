@@ -1,5 +1,24 @@
 # File Storage + Upload — HLD
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Client] --> API[Upload API]
+    API --> META[(Metadata DB)]
+    API --> URL[Presigned URL]
+    URL --> OBJ[(Object Storage)]
+    C -->|direct multipart upload| OBJ
+    OBJ --> EVT[Object Event]
+    EVT --> Q[Queue]
+    Q --> W[Processing Workers]
+    W --> SCAN[AV / Validation]
+    W --> THUMB[Thumbnail / Transcoding]
+    OBJ --> CDN[CDN]
+    CDN --> C
+```
+
+
 ## Core principle
 Separate metadata, file bytes, and events: Database → metadata; Object Storage → bytes; Kafka → processing events.
 
