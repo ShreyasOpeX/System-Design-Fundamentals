@@ -30,3 +30,41 @@ CDN = edge/network content cache. Redis = application-side distributed in-memory
 
 ## Quick revision
 **CDN = move cacheable content closer to users and reduce origin traffic.**
+
+## CDN request lifecycle
+
+The first request for an object may be a cache miss:
+
+User → Edge → Origin → Edge cache → User.
+
+Later requests can be:
+
+User → Edge cache → User.
+
+The performance improvement comes from reducing both geographic distance and origin traffic.
+
+## Cache-control
+
+The CDN needs to know whether content can be cached and for how long.
+
+Public immutable assets can often have long cache lifetimes when URLs are versioned.
+
+Private user-specific responses need strict cache controls and must not accidentally be shared across users.
+
+## Cache invalidation
+
+Purging a URL works but can be expensive at very large scale.
+
+Versioned assets avoid many invalidation problems:
+
+app.v1.js → old version
+
+app.v2.js → new version
+
+Clients request a different cache key, so old content can naturally age out.
+
+## CDN failure
+
+If an edge is unhealthy, traffic can be routed elsewhere or fetched from origin depending on the provider and configuration.
+
+Origin protection still matters because a large cache miss event can create a sudden origin traffic spike.

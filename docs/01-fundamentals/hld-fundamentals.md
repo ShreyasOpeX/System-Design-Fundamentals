@@ -141,3 +141,73 @@ A strong answer explains why:
 **Requirements → Scale → APIs → Data → Architecture → Flow → Scale → Consistency → Failures → Trade-offs.**
 
 > Every box must solve a problem.
+
+
+## How to think through a system design
+
+A good design starts from constraints, not technologies. First define what users must be able to do, then estimate traffic and data, then identify the critical path. Only after that should you introduce a cache, queue, replica, shard, or CDN.
+
+For every component ask three questions:
+
+1. What problem does this component solve?
+2. What new failure mode does it introduce?
+3. What trade-off does it make?
+
+For example, Redis may reduce database load dramatically, but now cache invalidation, Redis availability, hot keys, and stale reads become part of the design.
+
+## Capacity estimation in practice
+
+Suppose a service has 10 million daily active users and each performs 20 operations per day:
+
+~~~text
+10M × 20 = 200M operations/day
+200M / 86,400 ≈ 2,315 average requests/sec
+~~~
+
+Production traffic is not uniform. If peak traffic is 5× average, design around roughly 11.6K requests/sec at peak.
+
+Storage estimates should include record size, indexes, replication, backups, and retention. A 1 KB logical record does not mean the system consumes exactly 1 KB on disk.
+
+## Latency and throughput are different
+
+**Latency** is how long one request takes.
+
+**Throughput** is how much work the system completes per unit time.
+
+A system can have high throughput and poor tail latency if it processes large batches efficiently but individual requests wait in queues.
+
+When discussing latency, P95/P99 are often more useful than averages because users experience the tail.
+
+## Statelessness
+
+A stateless application instance does not depend on local memory for durable user state. This makes horizontal scaling straightforward:
+
+~~~text
+          Load Balancer
+        /      |      \
+      A        B        C
+        \      |      /
+          shared state
+~~~
+
+Sessions, files, jobs, and other state can be stored in databases, caches, object storage, or queues depending on durability requirements.
+
+## Failure-first design
+
+After drawing a healthy architecture, deliberately break each dependency.
+
+- Cache fails → can the database survive fallback traffic?
+- Broker fails → can business state still commit?
+- DB primary fails → how is failover handled?
+- One region fails → where does traffic go?
+- consumer crashes after processing → can duplicate processing be tolerated?
+
+This turns a diagram into an actual production design.
+
+## Interview habit
+
+Do not say “use Kafka for scalability” without specifying what is asynchronous.
+
+A stronger answer is:
+
+> Notification delivery is not required to complete before the order response, so I publish an OrderConfirmed event to Kafka and process notifications asynchronously. This keeps provider latency outside the checkout critical path.

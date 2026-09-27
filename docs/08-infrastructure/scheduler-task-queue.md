@@ -31,3 +31,31 @@ Doing heavy work inside scheduler nodes; no recovery lease; assuming one executi
 
 ## Quick revision
 **Scheduler decides when. Queue distributes. Worker executes.**
+
+## Scheduler execution model
+
+A distributed scheduler should separate deciding when a job is due from executing the job.
+
+For example:
+
+Scheduler → task queue → worker.
+
+This prevents a slow job from blocking scheduling and allows worker capacity to scale independently.
+
+## Duplicate scheduling
+
+Two scheduler nodes may both notice that a job is due.
+
+Use leader election, atomic claiming, or a lease to ensure only one scheduler claims the work.
+
+Even then, the worker should be idempotent because crashes can happen after execution but before the completion state is recorded.
+
+## Visibility timeout
+
+A task can be marked as temporarily owned by Worker A. If A crashes before acknowledging completion, the task becomes available again after the lease expires.
+
+This is why task queues commonly provide at-least-once execution rather than magical exactly-once execution.
+
+## DLQ and retries
+
+Transient failures should be retried with backoff. Permanently failing tasks should move to a DLQ where operators can investigate and safely replay them after fixing the cause.

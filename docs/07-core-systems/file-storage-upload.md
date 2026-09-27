@@ -47,3 +47,37 @@ Metadata DB can use indexes, replicas, partitioning, or sharding. Object storage
 
 ## Quick revision
 **DB answers “what is this file?” Object storage answers “where are the bytes?” Kafka answers “what processing should happen?”**
+
+## Why application servers should not carry large files
+
+If thousands of clients upload large files through application servers, the application tier becomes a bandwidth bottleneck.
+
+Instead, the application authenticates the operation and returns a temporary signed URL. The client then transfers bytes directly to object storage.
+
+The application handles metadata and authorization while object storage handles bulk bytes.
+
+## Multipart upload
+
+A large file is split into many parts. If one part fails, only that part needs retrying.
+
+The upload session records the upload ID, expected parts, completed parts, expiry, and current state so the client can resume after interruption.
+
+## Security pipeline
+
+Uploaded files should not necessarily become immediately downloadable.
+
+A safer flow is:
+
+Upload → Quarantine → Malware scan → READY or REJECTED.
+
+This is especially important for user-generated files.
+
+## Object cleanup
+
+Abandoned multipart uploads and objects with no metadata record create storage leaks.
+
+A background garbage collector should identify and clean orphaned data according to a safe retention policy.
+
+## Interview takeaway
+
+> The file service owns metadata, authorization, upload sessions, and lifecycle state. Object storage owns the bytes.

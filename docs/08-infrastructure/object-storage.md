@@ -36,3 +36,33 @@ Storing multi-GB blobs in the transactional DB by default; permanent public URLs
 
 ## Quick revision
 **Object storage = durable, scalable blob storage addressed by object keys.**
+
+## Object key design
+
+Object storage commonly addresses data using a bucket/container plus an object key.
+
+The key should be stable, unique, and suitable for the access pattern.
+
+Do not put sensitive information into object names if logs, URLs, or operational tools may expose those names.
+
+## Pre-signed URL flow
+
+The server first authenticates the user and checks authorization.
+
+It then creates a short-lived signed URL scoped to the intended operation.
+
+The client uses that URL directly with object storage.
+
+This keeps authorization in the application while moving large bytes through the storage service.
+
+## Multipart upload lifecycle
+
+Initialize upload → upload parts → verify checksums → complete multipart upload → mark metadata READY.
+
+If the client abandons the operation, the system needs expiration and cleanup.
+
+## Object storage is not transactional metadata
+
+Object storage is excellent for blobs but does not replace the relational metadata needed for ownership, permissions, version state, or application relationships.
+
+A file system design normally combines both.
