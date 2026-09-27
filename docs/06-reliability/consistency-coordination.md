@@ -36,3 +36,43 @@ A lease can expire while an old worker is still executing. Give each successful 
 
 ## Quick revision
 **CAP = partition-time trade-off. PACELC = partition trade-off plus normal latency/consistency trade-off.**
+
+## Consistency is a business decision
+
+Not every piece of data needs the same consistency.
+
+Account balance usually needs strong coordination. A social-media like count may tolerate eventual consistency. Analytics can tolerate delayed data. A search index is usually derived and eventually consistent.
+
+The design should therefore start from the invariant and user-visible requirement.
+
+## CAP in a practical scenario
+
+Suppose two regions cannot communicate because of a network partition.
+
+If both continue accepting conflicting writes, availability is preserved but replicas may diverge.
+
+If the system refuses writes until coordination is restored, consistency is protected but availability decreases.
+
+CAP describes this partition-time choice. It does not mean every database permanently chooses only two letters.
+
+## Quorum intuition
+
+With N replicas, a majority can prevent two independent majorities from making conflicting decisions in many quorum-based protocols.
+
+But quorum size alone does not tell the complete consistency story. Read/write quorum rules, leader protocols, conflict resolution, and failure assumptions matter.
+
+## Leader election vs consensus
+
+Leader election answers: which node should coordinate?
+
+Consensus answers: what value or replicated state should distributed nodes agree on?
+
+A system may use consensus to implement reliable leader election, but the concepts are not identical.
+
+## Fencing
+
+A lock lease can expire while a paused worker continues running.
+
+Fencing solves this by attaching an increasing token to ownership. The protected resource accepts only sufficiently new tokens.
+
+This moves safety from trusting the lock holder to making the protected resource reject stale owners.

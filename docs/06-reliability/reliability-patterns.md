@@ -37,3 +37,39 @@ Timeouts, bounded retries, backoff, circuit breakers, and bulkheads break this f
 
 ## Quick revision
 **Reliability means controlled behavior when components fail, slow down, or become overloaded.**
+
+## How the patterns work together
+
+Reliability patterns are most effective as a chain rather than isolated features.
+
+Timeout bounds waiting. Retry handles transient failure. Exponential backoff and jitter control retry pressure. Circuit breakers stop calls to a dependency that is repeatedly failing. Bulkheads prevent one dependency from consuming every resource. Graceful degradation and load shedding protect the most important functionality.
+
+A timeout without a retry policy can fail transient requests unnecessarily. A retry without a timeout can wait indefinitely. A retry without backoff can create a retry storm.
+
+## Retry classification
+
+Usually retryable failures include temporary network failures, connection resets, transient dependency overload, and selected 5xx responses.
+
+Usually non-retryable failures include invalid requests, authentication failures, authorization failures, and deterministic validation failures.
+
+State-changing operations need idempotency before retries are introduced.
+
+## Circuit breaker states
+
+**Closed:** requests flow normally and failures are counted.
+
+**Open:** calls are rejected quickly because the dependency is considered unhealthy.
+
+**Half-open:** a small number of test requests are allowed. Success closes the circuit; failure opens it again.
+
+The breaker protects the caller from wasting threads, connections, and latency on a dependency that is already failing.
+
+## Bulkhead example
+
+Imagine one service has 100 worker threads. If all 100 can call a slow reporting API, reporting can consume every thread and prevent payment requests from running.
+
+Separate pools for payment, notification, and reporting reduce the blast radius of a failure.
+
+## Interview takeaway
+
+> Reliability is about controlling failure propagation, not pretending failures will never happen.

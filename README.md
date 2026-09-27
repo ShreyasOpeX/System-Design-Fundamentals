@@ -2,7 +2,7 @@
 
 A personal SDE-1/SDE-2 system-design handbook built from first principles.
 
-The goal is not to memorize diagrams. Each note explains what problem a component solves, how it works, why it is used, what can fail, and what trade-offs it introduces.
+The goal is not to memorize diagrams. Each note explains what problem a component solves, how it works internally, why it is used, what can fail, how it behaves in production, and what trade-offs it introduces.
 
 ## Documentation map
 
@@ -19,6 +19,7 @@ The goal is not to memorize diagrams. Each note explains what problem a componen
 
 ### 04 — Performance & Protection
 - [Caching](docs/04-performance/caching.md)
+- [Redis](docs/04-performance/redis.md)
 - [Rate Limiting](docs/04-performance/rate-limiting.md)
 
 ### 05 — Messaging

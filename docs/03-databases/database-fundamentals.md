@@ -136,3 +136,44 @@ Then choose transactions, constraints, locking, or optimistic concurrency.
 ## Quick revision
 
 **DB = durable source of truth. Transactions protect invariants. Isolation controls concurrency visibility. MVCC and WAL support these guarantees.**
+
+
+## Normalization
+
+Normalization reduces unnecessary duplication and update anomalies.
+
+For example, storing customer information repeatedly in every order row creates repeated data. Separating Customer and Order entities lets one customer record represent the customer.
+
+Typical normalization discussions involve 1NF, 2NF, and 3NF, but in system design the important idea is:
+
+> Keep data normalized enough to preserve integrity, then deliberately denormalize when read performance or query simplicity justifies duplication.
+
+## Denormalization
+
+Denormalization stores derived or repeated data to make reads cheaper.
+
+A read can avoid a join, but updates now have multiple copies to maintain. This is acceptable when the consistency requirement is understood.
+
+## Query optimization
+
+Do not optimize SQL by intuition alone. Inspect the query plan.
+
+Look for full table scans, inefficient joins, missing indexes, poor cardinality estimates, large sorts, and excessive rows examined.
+
+An index is useful when it reduces expensive work enough to justify its write and storage cost.
+
+## Connection pooling
+
+A pool is not simply “make the pool huge.”
+
+If 50 application instances each open 100 DB connections, the database may receive 5,000 concurrent connections. The database can become saturated even when each application instance appears healthy.
+
+Pool size should be chosen from DB capacity, query latency, concurrency, and number of application instances.
+
+## Backup and recovery
+
+Replication protects availability from some node failures; it does not protect against accidental deletes, corrupted writes, or application bugs.
+
+A production backup strategy needs backup frequency, retention, restore procedure, recovery point objective (RPO), and recovery time objective (RTO).
+
+A backup that has never been restored is an assumption, not a tested recovery plan.

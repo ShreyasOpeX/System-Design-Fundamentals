@@ -64,3 +64,79 @@ SEND → PERSIST → OUTBOX → KAFKA → DELIVERY → ONLINE WebSocket / OFFLIN
 
 ## Quick revision
 **WebSocket = real-time channel. DB = durable history. Redis = ephemeral routing/presence. Kafka = asynchronous delivery. Object storage = media bytes.**
+
+## End-to-end message flow
+
+When Alice sends a message to Bob, the critical path should be understood as:
+
+1. Alice sends the message over her WebSocket.
+2. Chat Service authenticates Alice and validates conversation membership.
+3. The message is assigned a durable message ID and conversation sequence.
+4. Message state and an outbox event are committed.
+5. The outbox publisher sends MESSAGE_CREATED to Kafka.
+6. Delivery workers locate Bob's active device connections through Redis.
+7. Online devices receive the message over WebSocket.
+8. Offline devices receive a push notification and later synchronize from durable history.
+
+The important separation is:
+
+**Persistence makes the message safe. WebSocket makes delivery fast. Kafka decouples delivery work.**
+
+## Why Redis is not message history
+
+Redis is useful for connection routing and presence because those values are temporary.
+
+Message history must survive Redis loss, so it belongs in durable storage.
+
+If Redis disappears, the system should be able to rebuild connection mappings as users reconnect.
+
+## Sequence numbers
+
+A message ID answers “which message is this?”
+
+A conversation sequence answers “where does this message belong in the conversation order?”
+
+This allows clients to synchronize:
+
+> I have conversation 123 through sequence 900. Send everything after 900.
+
+That is much more reliable than assuming a client received every WebSocket packet.
+
+## Large groups and fan-out
+
+For a small group, writing a delivery record for every member may be acceptable.
+
+For a group with millions of members, fan-out-on-write could create millions of writes for one message.
+
+A hybrid strategy can persist the message once and let members pull/synchronize it when they read the group.
+
+## Multi-device delivery
+
+A user may have a phone, laptop, and tablet connected simultaneously. Delivery should therefore target all authorized active devices or maintain a per-device synchronization position.
+
+A device that was offline can recover by syncing durable messages rather than relying on missed WebSocket events.
+
+## End-to-end encryption
+
+In an end-to-end encrypted design, clients encrypt message content before sending it to the server. The server primarily transports ciphertext.
+
+This improves privacy but complicates:
+- server-side search
+- moderation
+- previews
+- backups
+- multi-device key management
+
+Encryption is therefore an architectural constraint, not simply a boolean feature.
+
+## Failure reasoning
+
+If a WebSocket server crashes, the client reconnects and synchronizes missed messages.
+
+If Kafka is unavailable, the outbox preserves the event until publication succeeds.
+
+If a delivery worker crashes after sending a message, Kafka may redeliver it. Message IDs allow the consumer/device to deduplicate.
+
+## Interview takeaway
+
+> The durable message path and the real-time connection path are separate. WebSockets are not the source of truth.

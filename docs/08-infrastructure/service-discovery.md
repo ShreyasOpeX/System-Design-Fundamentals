@@ -26,3 +26,25 @@ Treating discovery as only DNS; ignoring stale registrations; allowing unready i
 
 ## Quick revision
 **Service discovery = logical service name → currently usable instances.**
+
+## Registration lifecycle
+
+A service instance usually registers itself or is registered by the platform, becomes ready, renews its lease or health status, and is removed when unhealthy or terminated.
+
+Conceptually:
+
+Start → Register → Ready → Heartbeat → Deregister.
+
+A stale registry entry is dangerous because clients can route traffic to an instance that no longer exists.
+
+## Client-side vs server-side
+
+Client-side discovery gives the client the instance list and makes the routing decision itself.
+
+Server-side discovery hides that logic behind a load balancer or proxy.
+
+Client-side can offer more application-aware routing but increases client complexity. Server-side centralizes routing but introduces another infrastructure layer.
+
+## Kubernetes example
+
+Kubernetes Services and DNS provide a stable logical name while pods can be replaced underneath. The application therefore does not need to know individual pod IP addresses.

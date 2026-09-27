@@ -43,3 +43,31 @@ Distributed ID → Base62 → DB source of truth → Redis read cache → Kafka 
 
 ## Quick revision
 **DB = durable mapping. Redis = fast mapping. Kafka = asynchronous analytics.**
+
+## Why the system is read-heavy
+
+URL creation happens much less frequently than redirects, so the redirect path should be extremely cheap.
+
+A Redis hit can return a mapping without touching the database. The database remains the durable source of truth.
+
+## ID generation trade-off
+
+Sequential database IDs are simple but introduce a central dependency.
+
+Random codes remove the sequence dependency but require collision handling.
+
+A distributed numeric ID followed by Base62 encoding gives a compact user-facing identifier. The short code does not need to contain the original URL.
+
+## Analytics should be asynchronous
+
+A redirect should not wait for analytics storage. Publish a click event and process it asynchronously. This keeps analytics latency outside the critical redirect path.
+
+## Hot links
+
+A viral link can make one short code extremely hot. A normal cache can still overload one Redis key.
+
+Local caching, replicated hot values, CDN caching, or request coalescing can reduce that concentration.
+
+## Interview takeaway
+
+> Keep redirect latency on a short, read-optimized path and move analytics and non-critical processing off that path.
