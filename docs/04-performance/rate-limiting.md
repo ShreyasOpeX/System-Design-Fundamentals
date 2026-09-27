@@ -2,15 +2,34 @@
 
 ## Architecture Diagram
 
-```mermaid
-flowchart LR
-    C[Clients] --> LB[Load Balancer]
-    LB --> GW[API Gateway]
-    GW --> RL[Rate Limiter]
-    RL --> R[(Redis)]
-    R --> RL
-    RL --> S[Backend Services]
-    S --> DB[(Database)]
+```text
+                         Internet
+                            │
+                            ▼
+                    ┌───────────────┐
+                    │ Rate Limiter  │
+                    └───────┬───────┘
+                            │
+                            ▼
+                    ┌───────────────┐
+                    │ Load Balancer │
+                    └───────┬───────┘
+                            │
+                ┌───────────┼───────────┐
+                ▼           ▼           ▼
+           ┌────────┐  ┌────────┐  ┌────────┐
+           │Server 1│  │Server 2│  │Server 3│
+           └────┬───┘  └────┬───┘  └────┬───┘
+                └───────────┼───────────┘
+                            ▼
+                     ┌─────────────┐
+                     │    Redis    │
+                     └──────┬──────┘
+                            │
+                            ▼
+                      ┌──────────┐
+                      │ Database │
+                      └──────────┘
 ```
 
 
