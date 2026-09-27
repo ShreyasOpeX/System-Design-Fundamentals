@@ -2,18 +2,50 @@
 
 ## Architecture Diagram
 
-```mermaid
-flowchart LR
-    C1[Sender] --> LB[Load Balancer]
-    C2[Receiver] --> LB
-    LB --> WS[WebSocket Gateway]
-    WS --> PRES[(Redis Presence / Routing)]
-    WS --> CHAT[Chat Service]
-    CHAT --> DB[(Message Store)]
-    CHAT --> K[Kafka / Event Bus]
-    K --> FAN[Delivery Workers]
-    FAN --> WS
-    CHAT --> OBJ[(Media Object Storage)]
+```text
+Sender
+  │
+  ▼
+Load Balancer
+  │
+  ▼
+┌────────┬────────┬────────┐
+│  WS1   │  WS2   │  WS3   │
+└───┬────┴───┬────┴───┬────┘
+    │        │        │
+    └────────┼────────┘
+             ▼
+       Chat Service
+        │       │
+        │       ├──────────────► Redis Connection Registry
+        │
+        ├──────────────► Database
+        │                  │
+        │                  ▼
+        │                Outbox
+        │                  │
+        │                  ▼
+        │                 Kafka
+        │                  │
+        │                  ▼
+        │            Delivery Workers
+        │                  │
+        │                  ▼
+        │                 Redis
+        │                  │
+        │                  ▼
+        │             WebSocket
+        │                  │
+        │                  ▼
+        │              Recipient
+        │
+        └──────────────► File Service
+                              │
+                              ▼
+                         Signed URL
+                              │
+                              ▼
+                        Object Storage
 ```
 
 

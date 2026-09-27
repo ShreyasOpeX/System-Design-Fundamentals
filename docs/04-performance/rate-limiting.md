@@ -2,15 +2,61 @@
 
 ## Architecture Diagram
 
-```mermaid
-flowchart LR
-    C[Clients] --> LB[Load Balancer]
-    LB --> GW[API Gateway]
-    GW --> RL[Rate Limiter]
-    RL --> R[(Redis)]
-    R --> RL
-    RL --> S[Backend Services]
-    S --> DB[(Database)]
+```text
+                         Internet
+                            │
+                            ▼
+                    ┌───────────────┐
+                    │      DNS      │
+                    └───────┬───────┘
+                            │
+                            ▼
+                    ┌───────────────┐
+                    │   CDN / WAF   │
+                    └───────┬───────┘
+                            │
+                            ▼
+                 ┌──────────────────────┐
+                 │ Load Balancer /      │
+                 │    API Gateway       │
+                 └──────────┬───────────┘
+                            │
+                            ▼
+                    ┌───────────────┐
+                    │ Rate Limiter  │
+                    └───────┬───────┘
+                            │
+                       ┌────┴────┐
+                       │         │
+                    ALLOW      REJECT
+                       │         │
+                       │         ▼
+                       │      HTTP 429
+                       │
+                       ▼
+                  ┌───────────┐
+                  │   Redis   │
+                  │ Counters  │
+                  │ / Tokens  │
+                  │ / Timestamps
+                  └─────┬─────┘
+                        │
+                        ▼
+                   Decision
+                        │
+                 ┌──────┴──────┐
+                 │             │
+               ALLOW         REJECT
+                 │             │
+                 ▼             ▼
+          Backend Services   HTTP 429
+           ┌────┼────┐
+           ▼    ▼    ▼
+        Server Server Server
+           1    2    3
+             │
+             ▼
+         Database
 ```
 
 

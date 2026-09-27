@@ -2,18 +2,49 @@
 
 ## Architecture Diagram
 
-```mermaid
-flowchart LR
-    C[Client] --> CDN[CDN / Edge Cache]
-    CDN --> LB[Load Balancer]
-    LB --> API[URL Service]
-    API --> R[(Redis Cache)]
-    API --> DB[(URL Database)]
-    API --> ID[ID / Short-Code Generator]
-    API --> EVT[Click Event]
-    EVT --> Q[Kafka / Queue]
-    Q --> A[Analytics Workers]
-    A --> AD[(Analytics Store)]
+```text
+                         ┌──────────┐
+                         │  Client  │
+                         └────┬─────┘
+                              │
+                              ▼
+                         ┌──────────┐
+                         │   DNS    │
+                         └────┬─────┘
+                              │
+                              ▼
+                    ┌──────────────────┐
+                    │ Load Balancer    │
+                    └────────┬─────────┘
+                             │
+                             ▼
+                    ┌──────────────────┐
+                    │   API Servers    │
+                    └───────┬──────────┘
+                            │
+                    ┌───────┴────────┐
+                    ▼                ▼
+              ┌──────────┐     ┌──────────┐
+              │  Redis   │     │ Database │
+              └────┬─────┘     └────┬─────┘
+                   │ HIT             │ MISS
+                   │                 │
+                   ▼                 ▼
+                302 Redirect      Load mapping
+                                      │
+                                      ▼
+                                   Redis
+
+API Servers
+     │
+     ▼
+   Kafka
+     │
+     ▼
+ Analytics Workers
+     │
+     ▼
+ Analytics DB
 ```
 
 
