@@ -47,3 +47,39 @@ A distributed token bucket commonly looks like Client → Gateway → Redis atom
 
 ## Quick revision
 **Token Bucket = burst capacity + refill rate.** Distributed state and failure behavior are as important as the algorithm.
+
+## Token bucket internals
+
+A token bucket has two important parameters:
+
+- **capacity:** maximum tokens, which determines burst size
+- **refill rate:** tokens added per unit time, which determines sustained throughput
+
+If capacity is 100 and refill is 10 tokens/sec, a client can consume a burst of up to 100 tokens when the bucket is full, but cannot sustain more than roughly 10 requests/sec indefinitely.
+
+The implementation can store the last refill timestamp and token count and calculate the new state on every request.
+
+## Distributed atomicity
+
+Without atomicity:
+
+~~~text
+A reads 1 token
+B reads 1 token
+A allows
+B allows
+A writes 0
+B writes 0
+~~~
+
+Two requests were allowed even though only one token existed.
+
+A Redis Lua script or equivalent atomic server-side operation can combine the state transition.
+
+## Failure policy
+
+For login or payment-protection limits, fail-closed may be safer.
+
+For a non-critical recommendation endpoint, fail-open may preserve availability.
+
+The decision should follow business risk, not a universal rule.
