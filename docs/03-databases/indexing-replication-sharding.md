@@ -46,3 +46,53 @@ Adding or removing shards requires moving data. The strategy depends on the data
 
 ## Quick revision
 **Indexes optimize access. Replication creates copies. Sharding distributes the dataset across nodes.**
+
+## Query optimization and indexes
+
+An index is useful only when the query planner can use it effectively. Always inspect the query plan for important queries.
+
+An index on (user_id, created_at) is generally useful for queries beginning with user_id, while a query filtering only by created_at may not benefit from that composite index in the same way.
+
+Indexes also slow writes because every insert or update may require index maintenance.
+
+## Replication lag
+
+With asynchronous replicas:
+
+~~~text
+Primary
+  ↓
+replication stream
+  ↓
+Replica
+~~~
+
+If the primary accepts a write at time T and the replica receives it at T+100 ms, a read during that interval can be stale.
+
+This matters for flows such as “update profile → immediately display profile.”
+
+## Shard-key selection
+
+A good shard key should avoid concentration of both data and traffic.
+
+For example, monotonically increasing IDs can create a write hotspot in some range-partitioned designs. Hashing can distribute load better, but makes range queries harder.
+
+There is no perfect shard key; choose based on dominant queries.
+
+## Rebalancing cost
+
+Sharding is not free scaling. When a shard becomes too large, data has to move. During rebalancing, systems must control bandwidth, consistency, and availability.
+
+## Cross-shard query cost
+
+A query such as “top 100 users across all shards” can require:
+
+~~~text
+Coordinator
+ / | \
+S1 S2 S3
+ \ | /
+ merge + sort
+~~~
+
+This increases latency and operational complexity, which is why query patterns should influence shard design from the beginning.
