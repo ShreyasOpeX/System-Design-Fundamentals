@@ -112,3 +112,91 @@ Keep gateway instances stateless and scale horizontally.
 ## Quick revision
 
 **Gateway = routing + edge policy + auth + rate limiting + observability.**
+
+
+## Request lifecycle through a gateway
+
+A typical request passes through several policy stages:
+
+~~~text
+Client
+ ↓
+TLS / connection handling
+ ↓
+Authentication
+ ↓
+Rate limit
+ ↓
+Validation
+ ↓
+Routing
+ ↓
+Backend
+ ↓
+Response / observability
+~~~
+
+Not every gateway performs every step, but the sequence shows why it is useful as a centralized edge policy layer.
+
+## Authentication vs authorization
+
+Authentication establishes identity.
+
+For example:
+
+~~~text
+JWT → userId=42
+~~~
+
+Authorization evaluates permissions:
+
+~~~text
+user 42 + DELETE /accounts/7
+        ↓
+      allowed?
+~~~
+
+A valid JWT does not automatically mean the user can perform every operation.
+
+## Retry danger
+
+Suppose the gateway retries a payment request:
+
+~~~text
+POST /pay
+ ↓
+provider charges card
+ ↓
+response lost
+ ↓
+gateway retries
+ ↓
+second charge
+~~~
+
+The retry policy must therefore be designed together with idempotency.
+
+## Gateway scaling
+
+Keep gateway instances stateless so they can be horizontally scaled:
+
+~~~text
+LB
+ ├── Gateway A
+ ├── Gateway B
+ └── Gateway C
+~~~
+
+Shared rate-limit state, authentication keys, and configuration can live outside individual instances.
+
+## Gateway vs service mesh
+
+A gateway is mainly the north-south boundary between clients and the platform.
+
+A service mesh mainly manages east-west service traffic, often providing service identity, mTLS, retries, traffic policies, and telemetry.
+
+Do not duplicate business logic across both.
+
+## Interview takeaway
+
+The gateway should centralize cross-cutting edge concerns while domain services remain responsible for business decisions.
