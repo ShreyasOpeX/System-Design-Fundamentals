@@ -37,3 +37,35 @@ Calling Saga exactly-once; assuming compensation perfectly reverses every side e
 
 ## Quick revision
 **2PC = coordinated commit. Saga = local commits + compensation. Outbox = reliable DB-to-event publication.**
+
+## Why distributed transactions are difficult
+
+A local transaction can rely on one database's atomic commit mechanism. Across services there is no single local transaction boundary unless the architecture introduces a distributed transaction protocol.
+
+Failures can happen between any two steps, leaving partial business state.
+
+## 2PC in detail
+
+The coordinator first asks participants to prepare. Participants perform checks and promise they can commit.
+
+Only after all participants are ready does the coordinator issue commit.
+
+The problem is that participants may hold resources while waiting for the coordinator. A coordinator failure can therefore affect progress.
+
+## Saga in detail
+
+A Saga turns one distributed transaction into a sequence of local transactions. If a later step fails, earlier business effects are compensated.
+
+Compensation is business logic. A payment refund can itself fail and require retry or reconciliation.
+
+## Outbox
+
+The dual-write problem is that a DB commit can succeed while Kafka publish fails, or Kafka can publish while the DB transaction fails.
+
+The transactional outbox writes the business change and event record in one DB transaction. A separate publisher sends outbox records to Kafka.
+
+This usually gives at-least-once event publication, so consumers still need idempotency.
+
+## Interview takeaway
+
+Do not immediately choose 2PC. First ask whether the business process can tolerate eventual completion and compensation. Many real workflows are better represented as Sagas with an outbox.
