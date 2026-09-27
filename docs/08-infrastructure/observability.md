@@ -38,3 +38,49 @@ Observability is part of architecture because a production system that cannot be
 
 ## Quick revision
 **Logs explain events. Metrics expose behavior. Traces explain request paths.**
+
+## Observability is more than dashboards
+
+A dashboard shows symptoms. Good observability helps answer why the symptom occurred.
+
+Example:
+
+Metric: P99 checkout latency increased.
+
+Trace: checkout spends 1.2 seconds waiting for payment.
+
+Logs: payment provider returned repeated timeouts.
+
+Now the three signals connect the symptom to the root cause.
+
+## Correlation IDs
+
+A request ID can follow one request through services. A trace ID groups the distributed spans.
+
+For example:
+
+Gateway request → Order Service → Payment Service → DB.
+
+Without propagated context, debugging becomes a manual search across timestamps.
+
+## Metrics design
+
+Use counters for event totals, gauges for current state, and histograms for latency/size distributions.
+
+Avoid unbounded labels such as userId or requestId because every unique value can create a new time series and overload the monitoring system.
+
+## Alerting
+
+Good alerts should represent actionable conditions:
+- high error rate
+- sustained P99 latency
+- growing Kafka lag
+- DB connection pool exhaustion
+- cache failure
+- disk saturation
+
+An alert that fires constantly but requires no action becomes noise.
+
+## Interview takeaway
+
+Observability should be designed alongside the system, not added after the outage.
