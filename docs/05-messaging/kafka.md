@@ -2,23 +2,43 @@
 
 ## Architecture Diagram
 
-```mermaid
-flowchart LR
-    P[Producer Application] --> KT[Kafka Producer / KafkaTemplate]
-    KT --> SER[Serialization]
-    SER --> T[Kafka Topic]
-    T --> P1[Partition 0]
-    T --> P2[Partition 1]
-    T --> P3[Partition 2]
-    P1 --> ISR1[Leader + ISR]
-    P2 --> ISR2[Leader + ISR]
-    P3 --> ISR3[Leader + ISR]
-    ISR1 --> CG[Consumer Group]
-    ISR2 --> CG
-    ISR3 --> CG
-    CG --> C[Consumers]
-    C --> DB[(Database)]
-    C --> DLQ[DLQ / Retry Topic]
+```text
+Application
+    │
+    ▼
+KafkaTemplate / Producer
+    │
+    ▼
+Serialization
+    │
+    ▼
+Partition Selection
+    │
+    ▼
+Partition Leader
+    │
+    ▼
+Append to Partition
+    │
+    ├──────────────► Replication / ISR
+    │
+    ▼
+Producer Acknowledgement
+    │
+    ▼
+Consumer Group
+    │
+    ▼
+Partition Assignment
+    │
+    ▼
+Consumer Fetch
+    │
+    ▼
+Processing
+    │
+    ▼
+Offset Commit
 ```
 
 
