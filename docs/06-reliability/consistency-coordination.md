@@ -1,5 +1,20 @@
 # Consistency, CAP & Distributed Coordination
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Clients] --> S1[Service A]
+    C --> S2[Service B]
+    S1 --> P[(Primary)]
+    P --> R[(Replicas)]
+    S1 --> COORD[Coordination / Consensus]
+    S2 --> COORD
+    COORD --> STATE[(Shared Coordination State)]
+    R -. replication lag .-> R
+```
+
+
 ## Strong consistency
 After a successful write, later reads observe the latest value according to the system's consistency contract.
 

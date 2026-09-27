@@ -1,5 +1,21 @@
 # Service Discovery
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    S1[Service A] --> REG[Service Registry]
+    S2[Service B] --> REG
+    S3[Service C] --> REG
+    REG --> H[Health Checks]
+    C[Caller] --> DISC[Discovery / Resolver]
+    DISC --> REG
+    DISC --> S1
+    DISC --> S2
+    DISC --> S3
+```
+
+
 ## Problem
 Microservice instances are dynamic. Hardcoded IP addresses do not scale.
 

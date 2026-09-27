@@ -1,5 +1,21 @@
 # Object Storage
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Client] --> API[Application API]
+    API --> META[(Metadata DB)]
+    API --> URL[Presigned URL]
+    URL --> OBJ[(Object Storage)]
+    OBJ --> VER[Versioning]
+    OBJ --> LIFE[Lifecycle / Tiering]
+    OBJ --> REPL[Replication]
+    OBJ --> CDN[CDN]
+    CDN --> C
+```
+
+
 ## What is it?
 Object storage stores large blobs as objects addressed by keys.
 

@@ -1,5 +1,22 @@
 # Reliability Patterns
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Client] --> LB[Load Balancer]
+    LB --> S[Service]
+    S --> CB[Circuit Breaker]
+    CB --> TO[Timeout]
+    TO --> DEP[Dependency]
+    S --> RET[Retry + Backoff]
+    S --> RL[Rate Limit / Load Shedding]
+    S --> FB[Fallback]
+    DEP --> OBS[Metrics / Logs / Traces]
+    S --> OBS
+```
+
+
 ## Timeout
 A timeout answers: how long will I wait? Every network call should have a bounded timeout.
 

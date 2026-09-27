@@ -1,5 +1,21 @@
 # Search Engine + Autocomplete — HLD
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Client] --> GW[API Gateway]
+    GW --> S[Search Service]
+    S --> R[(Redis / Query Cache)]
+    S --> IDX[(Search Index)]
+    IDX --> I[Inverted Index / Suggest Index]
+    DB[(Product / Content DB)] --> OUT[Indexer]
+    OUT --> K[Kafka]
+    K --> IDX
+    S --> C
+```
+
+
 ## Two related problems
 Autocomplete asks what query the user might mean. Search asks which documents are relevant. They need different data structures and latency strategies.
 

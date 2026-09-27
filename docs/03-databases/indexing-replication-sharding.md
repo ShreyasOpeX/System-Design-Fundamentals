@@ -1,5 +1,22 @@
 # Indexing, Replication & Sharding
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    APP[Application] --> Router[DB Router]
+    Router --> S1[(Shard 1)]
+    Router --> S2[(Shard 2)]
+    Router --> S3[(Shard 3)]
+    S1 --> R1[(Read Replica)]
+    S2 --> R2[(Read Replica)]
+    S3 --> R3[(Read Replica)]
+    S1 --> IDX1[Indexes]
+    S2 --> IDX2[Indexes]
+    S3 --> IDX3[Indexes]
+```
+
+
 ## Indexes
 An index is an auxiliary data structure that helps a database locate rows without scanning the entire table.
 

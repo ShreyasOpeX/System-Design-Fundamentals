@@ -1,5 +1,24 @@
 # Redis — Caching, Coordination & High-Speed Data Structures
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    APP[Applications] --> R[(Redis)]
+    R --> CACHE[Cache]
+    R --> RL[Rate Limiting]
+    R --> SES[Sessions]
+    R --> LOCK[Locks / Leases]
+    R --> PRES[Presence]
+    R --> WS[WebSocket Routing]
+    R --> PUB[Pub/Sub]
+    R --> STR[Streams]
+    R --> GEO[Geospatial]
+    R --> DB[(Durable Source of Truth)]
+    R -. optional persistence / replication .-> RP[(Replica)]
+```
+
+
 ## What is Redis?
 Redis is an in-memory data store designed for very low-latency access to data structures and atomic operations. Caching is its most common use case, but it is not its only one.
 

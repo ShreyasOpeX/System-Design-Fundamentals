@@ -1,5 +1,22 @@
 # Notification System — HLD
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    S[Producer Services] --> O[Outbox / Event Publisher]
+    O --> K[Kafka]
+    K --> N[Notification Service]
+    N --> PREF[(Preferences)]
+    N --> T[Template Service]
+    N --> Q[Channel Queues]
+    Q --> E[Email Provider]
+    Q --> SMS[SMS Provider]
+    Q --> PUSH[Push Provider]
+    Q --> DLQ[DLQ / Retry]
+```
+
+
 ## Requirements
 Support push, email, SMS, in-app notifications, preferences, retries, delivery tracking, provider failures, and deduplication.
 

@@ -1,5 +1,22 @@
 # HLD Fundamentals
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Clients] --> DNS[DNS / Global Routing]
+    DNS --> CDN[CDN]
+    CDN --> LB[Load Balancer]
+    LB --> GW[API Gateway]
+    GW --> S[Stateless Services]
+    S --> Cache[(Cache)]
+    S --> DB[(Primary Database)]
+    S --> Broker[Message Broker]
+    Broker --> W[Workers]
+    DB --> R[(Replicas / Backups)]
+```
+
+
 ## What is HLD?
 
 High-Level Design describes the architecture of a system: major components, responsibilities, data flow, storage, scaling, consistency, and failure handling.

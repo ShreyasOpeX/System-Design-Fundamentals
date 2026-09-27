@@ -1,5 +1,22 @@
 # Distributed Scheduler & Task Queue
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C[Producer] --> API[Scheduler / Task API]
+    API --> S[(Schedule Store)]
+    API --> Q[Task Queue]
+    Q --> W1[Worker 1]
+    Q --> W2[Worker 2]
+    Q --> W3[Worker 3]
+    W1 --> DEP[Downstream Service]
+    W2 --> DEP
+    W3 --> DEP
+    W1 --> DLQ[DLQ / Retry]
+```
+
+
 ## Scheduler
 A scheduler answers: **when should work become eligible?** Multiple scheduler nodes must not accidentally execute the same job.
 

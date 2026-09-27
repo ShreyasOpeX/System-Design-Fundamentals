@@ -1,5 +1,19 @@
 # CDN
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    U[Users] --> DNS[DNS / Global Routing]
+    DNS --> EDGE[CDN Edge]
+    EDGE -->|HIT| U
+    EDGE -->|MISS| ORIGIN[Origin Load Balancer]
+    ORIGIN --> APP[Application / Origin]
+    APP --> OBJ[(Object Storage)]
+    ORIGIN --> EDGE
+```
+
+
 ## What is it?
 A Content Delivery Network caches content at geographically distributed edge locations.
 

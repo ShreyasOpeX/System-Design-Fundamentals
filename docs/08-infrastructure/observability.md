@@ -1,5 +1,22 @@
 # Observability — Logs, Metrics & Tracing
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    APP[Application] --> LOG[Logs]
+    APP --> MET[Metrics]
+    APP --> TRACE[Traces]
+    LOG --> COL[Telemetry Collector]
+    MET --> COL
+    TRACE --> COL
+    COL --> LDB[(Log Store)]
+    COL --> MDB[(Metrics Store)]
+    COL --> TDB[(Trace Store)]
+    COL --> DASH[Dashboards / Alerts]
+```
+
+
 ## Why?
 Production systems need answers to: what happened, how often, where did time go, and which dependency failed?
 

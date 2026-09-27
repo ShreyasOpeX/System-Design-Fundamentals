@@ -1,5 +1,22 @@
 # WhatsApp-like Chat — HLD
 
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    C1[Sender] --> LB[Load Balancer]
+    C2[Receiver] --> LB
+    LB --> WS[WebSocket Gateway]
+    WS --> PRES[(Redis Presence / Routing)]
+    WS --> CHAT[Chat Service]
+    CHAT --> DB[(Message Store)]
+    CHAT --> K[Kafka / Event Bus]
+    K --> FAN[Delivery Workers]
+    FAN --> WS
+    CHAT --> OBJ[(Media Object Storage)]
+```
+
+
 ## Requirements
 1-to-1 messaging, groups, real-time delivery, offline users, sent/delivered/read states, presence, typing indicators, media, message history, and multi-device sync.
 
