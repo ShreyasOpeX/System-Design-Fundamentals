@@ -50,3 +50,43 @@ SOURCE OF TRUTH → EVENTS → INDEXING → DERIVED INDEX → FAST QUERY.
 
 ## Quick revision
 **Search = inverted index + distributed retrieval + ranking. Autocomplete = prefix retrieval + top-K under a very small latency budget.**
+
+## Why an inverted index exists
+
+Scanning every document for every query is too expensive.
+
+An inverted index changes the lookup model from document-to-terms into term-to-documents. A query can therefore start from matching terms instead of scanning every document.
+
+## Indexing is a derived-data pipeline
+
+The source database remains authoritative. Changes can flow through Kafka to indexing workers and then into the search index.
+
+If the search index is lost, it can be rebuilt from source data.
+
+This is a major architectural property: the index is optimized for reads, not the authoritative business record.
+
+## Ranking
+
+Retrieval finds candidates. Ranking decides their order.
+
+A practical ranking function can combine text relevance, freshness, popularity, business constraints, and personalization.
+
+## Scatter-gather and tail latency
+
+A query sent to many shards depends on responses from those shards. One slow shard can dominate P99 latency.
+
+This is why shard sizing, replica selection, timeouts, query limits, and top-K reduction matter.
+
+## Autocomplete is different
+
+Autocomplete has a very small input and a strict latency budget. A prefix structure can directly map a prefix to top suggestions.
+
+It should not necessarily execute the full search ranking pipeline for every keystroke.
+
+## Search consistency
+
+A product may appear in the primary DB before it appears in the search index. Define acceptable indexing lag instead of pretending the derived index is immediately consistent.
+
+## Interview takeaway
+
+> Search is not “query the DB faster.” It is a separate derived data model optimized around retrieval, ranking, and query latency.
