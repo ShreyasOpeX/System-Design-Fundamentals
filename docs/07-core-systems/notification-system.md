@@ -1,0 +1,45 @@
+# Notification System — HLD
+
+## Requirements
+Support push, email, SMS, in-app notifications, preferences, retries, delivery tracking, provider failures, and deduplication.
+
+## Architecture
+Business services → Kafka → Notification Processor → per-channel queues → channel workers → external providers.
+
+## Why asynchronous?
+A successful order or payment should not wait for a slow external provider.
+
+## Per-channel queues
+Separate queues provide independent scaling, failure isolation, and channel-specific limits. If SMS is down, it should not consume every email worker.
+
+## Retry
+Use exponential backoff and jitter. After repeated failures, move to a DLQ.
+
+## Provider failover
+A provider router can consider health, rate limits, region, cost, and delivery performance. Circuit breakers stop calls to unhealthy providers.
+
+## Idempotency
+A provider may accept a notification while the worker times out. Use notification IDs, idempotent state transitions, and provider idempotency keys where supported.
+
+## State machine
+CREATED → QUEUED → PROCESSING → SENT → DELIVERED. Failure path: PROCESSING → FAILED → RETRY → DLQ.
+
+SENT means accepted by the provider. DELIVERED means downstream delivery confirmation.
+
+## Preferences
+Durable preferences belong in a DB; hot preferences can be cached in Redis.
+
+## Templates
+Store versioned templates by event, channel, language, and version.
+
+## Priority
+Use high/medium/low scheduling: security/OTP high, order/payment medium, marketing low. Avoid starving low-priority work.
+
+## Reliable event publication
+Use the transactional outbox when business state and notification events must be tied together.
+
+## Interview point
+> The notification system is asynchronous, channel-isolated, retryable, idempotent, and independent of the critical business transaction.
+
+## Quick revision
+**Kafka buffers → processor decides → channel queues isolate → workers deliver → retries/DLQ handle failures.**
