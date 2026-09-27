@@ -43,3 +43,37 @@ Use the transactional outbox when business state and notification events must be
 
 ## Quick revision
 **Kafka buffers → processor decides → channel queues isolate → workers deliver → retries/DLQ handle failures.**
+
+## Why the notification system is asynchronous
+
+Email, SMS, and push providers are external systems. Their latency and availability are outside the application's control.
+
+The business transaction should therefore publish an event and let notification workers handle delivery asynchronously.
+
+## Channel isolation
+
+If SMS is experiencing provider errors, SMS workers may accumulate retries. Separate channel queues prevent those retries from consuming all notification capacity.
+
+This is a direct application of the bulkhead pattern.
+
+## Delivery semantics
+
+A worker can time out after a provider accepted the notification. Retrying may therefore duplicate the message.
+
+Notification delivery normally uses at-least-once processing plus provider idempotency support or internal deduplication where possible.
+
+## SENT vs DELIVERED
+
+SENT means the system or provider accepted the request.
+
+DELIVERED requires a later provider or device acknowledgement.
+
+Those states should not be represented as one boolean.
+
+## Priority
+
+OTP and security alerts should not wait behind millions of promotional emails. Priority scheduling or separate queues can protect high-value traffic.
+
+## Interview takeaway
+
+> Design notifications as an independent asynchronous subsystem with retries, provider isolation, idempotency, priority, and observability.
