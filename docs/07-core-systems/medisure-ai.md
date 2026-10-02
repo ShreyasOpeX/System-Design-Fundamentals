@@ -1,1107 +1,1763 @@
-# MediSureAI — V1 & V2 System Design
+# MediSureAI - V1 and V2 System Design
 
-MediSureAI is an AI-assisted healthcare insurance system that combines document-grounded retrieval, agent-based routing, and an SRLM (Structured Reasoning / RAG-style reasoning) pipeline.
+MediSureAI is a Spring Boot + React healthcare insurance system that combines document-grounded retrieval, agent-based routing, and an SRLM reasoning pipeline.
 
-This note separates:
+This document separates:
 
-- **V1:** the functional architecture and request flows implemented in the project.
-- **V2:** the engineering evolution focused on scalability, latency, and controlled resource usage.
+- V1: the architecture and workflows implemented in the project.
+- V2: the scaling and latency evolution we designed on top of V1.
 
-> **Important:** V2 describes the intended scaling/latency design. It should not be presented as functionality already implemented in V1.
+The most important distinction is:
 
----
+    Agent = decides what the query is and what information/tools are needed.
+    SRLM  = reasons over the relevant evidence/context.
 
-# 1. V1 — Functional Architecture
-
-## 1.1 High-Level Architecture
-
-\`\`\`text
-                         USER
-                           |
-                           v
-                      React UI
-                           |
-                           v
-                    Spring Boot API
-                           |
-             +-------------+-------------+
-             |                           |
-             v                           v
-      Agent / Query Path          Document Upload Path
-             |                           |
-             v                           v
-       AgentOrchestrator             RabbitMQ
-             |                           |
-       +-----+------+              Async Worker
-       |            |                   |
-       v            v                   v
- Patient Data    Policy/RAG       Extract -> Chunk
-    Tool          Tools                 |
-       |            |                   v
-       |            |             Embeddings
-       |            |                   |
-       |            |                   v
-       |            |              PGVector
-       |            |
-       +------+-----+
-              |
-              v
-             SRLM
-              |
-              v
-           Final Answer
-\`\`\`
-
-The application is a Spring Boot backend with a React frontend. The important AI flow is split between:
-
-1. **Agent orchestration** — decides what kind of query it is and what context/tools are required.
-2. **SRLM** — performs evidence-grounded reasoning when deeper reasoning is required.
-3. **Document/RAG infrastructure** — makes uploaded policy/document content searchable.
+V2 items in this document are design directions. They must not be presented as already implemented in V1.
 
 ---
 
-# 2. V1 — Document Ingestion Flow
+# 1. V1 - System Architecture
 
-Documents must first become searchable evidence.
+## 1.1 High-level architecture
 
-\`\`\`text
-Document Upload
-      |
-      v
-Validate Upload
-      |
-      v
-Store Document Metadata
-      |
-      v
-Publish Document ID
-to RabbitMQ
-      |
-      v
-Async Document Worker
-      |
-      v
-Apache Tika
-(Text Extraction)
-      |
-      v
-Chunking
-      |
-      v
-Store Extracted Content
-      |
-      v
-Generate Embeddings
-      |
-      v
-PGVector
-      |
-      v
-Document becomes searchable
-\`\`\`
+    +----------------------+
+    |       React UI       |
+    +----------+-----------+
+               |
+               | HTTP
+               v
+    +----------------------+
+    |    Spring Boot API   |
+    +----------+-----------+
+               |
+               v
+    +----------------------+
+    | AgentOrchestrator    |
+    +----+-------------+---+
+         |             |
+         |             |
+         v             v
+    Patient Data    Task Planning
+       Tool              |
+         |               v
+         |          Tool Selection
+         |               |
+         +-------+-------+
+                 |
+                 v
+            Context / Tools
+                 |
+        +--------+--------+
+        |                 |
+        v                 v
+   Normal Agent      SRLM Orchestrator
+      Path          (when routed to SRLM)
+        |                 |
+        |                 v
+        |          Retrieval / Reasoning
+        |                 |
+        +--------+--------+
+                 |
+                 v
+             LLM / Safety
+                 |
+                 v
+            QueryResponse
+                 |
+                 v
+              React UI
 
-### Why asynchronous processing?
 
-PDF extraction, chunking and embedding generation can be expensive. The API should not make the user wait for the entire ingestion pipeline before accepting the upload.
+Document ingestion is a separate asynchronous path:
 
-RabbitMQ separates the upload request from the heavier processing work.
+    React / Client
+         |
+         v
+    Document Upload
+         |
+         v
+    Store document metadata
+         |
+         v
+    RabbitMQ
+         |
+         v
+    Async document processing
+         |
+         +--> Apache Tika
+         |
+         +--> Chunking
+         |
+         +--> MongoDB document content
+         |
+         +--> Embedding / vector indexing
+         |
+         v
+      PGVector
+         |
+         v
+    Searchable evidence
+
+The two important runtime paths are therefore:
+
+1. Interactive query path: React -> Spring Boot -> Agent -> tools/SRLM -> answer.
+2. Document ingestion path: upload -> RabbitMQ -> extraction/chunking/indexing -> searchable evidence.
 
 ---
 
-# 3. V1 — Chunking Strategy
+# 2. V1 - Actual API Entry Points
 
-The current chunker uses:
+The repository has three relevant controller paths.
 
-- character-based maximum chunk size
-- configurable overlap
+## 2.1 Legacy chat path
+
+    POST /api/chat/ask
+          |
+          v
+      ChatController
+          |
+          v
+       RAGService
+          |
+          v
+    Simple RAG response
+
+This is the older/simple retrieval path.
+
+## 2.2 Agent path
+
+    POST /api/query
+          |
+          v
+    QueryController
+          |
+          v
+    AgentOrchestrator
+          |
+          +--> normal agent path
+          |
+          +--> SRLM treatment path
+          |
+          v
+      QueryResponse
+
+## 2.3 Direct SRLM path
+
+    POST /api/srlm
+          |
+          v
+    SRLMQueryController
+          |
+          v
+    SRLMOrchestrator
+          |
+          v
+    SRLMResponse
+
+The React client also exposes the SRLM endpoint through its query helper. The patient chat flow calls the patient chat API, while the general chat interface uses the SRLM query helper.
+
+---
+
+# 3. V1 - Document Ingestion Workflow
+
+The purpose of ingestion is to turn uploaded policy documents into searchable evidence.
+
+## 3.1 Exact workflow
+
+    Document Upload
+          |
+          v
+    Validate client MIME type
+          |
+          v
+    Store uploaded file
+          |
+          v
+    Create Document metadata
+    status = UPLOADED
+          |
+          v
+    After transaction commit
+          |
+          v
+    Publish document ID to RabbitMQ
+          |
+          v
+    Async document processor
+          |
+          v
+    Apache Tika
+    text extraction
+          |
+          v
+    Store extracted document content
+          |
+          v
+    ChunkingService
+          |
+          v
+    Save chunks
+          |
+          +----------------------+
+          |                      |
+          v                      v
+    Embedding generation     Chunk metadata
+          |                      |
+          v                      |
+    Vector representation         |
+          |                      |
+          +----------+-----------+
+                     |
+                     v
+                  PGVector
+                     |
+                     v
+             Document searchable
+                     |
+                     v
+             Document COMPLETED
+
+The exact persistence/indexing implementation has separate services for document content, chunks, embeddings, and vector-store operations. The important system-design point is that the upload request does not perform all expensive processing synchronously.
+
+## 3.2 Why RabbitMQ is used
+
+Without asynchronous processing:
+
+    Upload request
+         |
+         +--> Tika
+         +--> Chunk
+         +--> Embed
+         +--> Store vectors
+         |
+         v
+    Response only after all work
+
+With RabbitMQ:
+
+    Upload request
+         |
+         v
+    Persist metadata
+         |
+         v
+    Publish document ID
+         |
+         v
+    Return / continue
+         |
+         v
+    Worker performs expensive processing
+
+This isolates interactive API traffic from document-processing workload.
+
+---
+
+# 4. V1 - Chunking Strategy
+
+The current ChunkingService is not token-based semantic chunking.
+
+It uses:
+
+- maximum character size
+- configurable character overlap
 - sentence/newline boundary snapping
 
 Conceptually:
 
-\`\`\`text
-Extracted Text
-     |
-     +---- Chunk 1 --------+
-     |                     |
-     |       overlap       |
-     |                     |
-     +---------- Chunk 2 --+
-                         ...
-\`\`\`
-
-The implementation first takes a maximum character window and, when possible, moves the boundary backward to a period or newline. Adjacent chunks overlap so information near boundaries is not completely separated.
-
-For a future document-quality improvement, structure-aware clause/table chunking would be a reasonable evolution, but it is **not required to describe V1**.
-
----
-
-# 4. V1 — Agent Architecture
-
-The Agent is the routing/decision layer.
-
-It does **not** replace SRLM.
-
-Think of the responsibilities as:
-
-\`\`\`text
-Agent = What kind of query is this?
-        What information/tools does it need?
-
-SRLM  = Given the relevant evidence/context,
-        how should the system reason over it?
-\`\`\`
-
-The Agent starts with intent detection.
-
-\`\`\`text
-User Query
-    |
-    v
-Intent Detection
-    |
-    +-------------------------------+
-    |                               |
-    v                               v
-Patient-specific              Other query types
-medical/treatment             |
-    |                         v
-    v                    Task Planning
-PATIENT_DATA                   |
-    |                           v
-    |                    Required Tools
-    |                           |
-    +-------------+-------------+
-                  |
-                  v
-             Context
-\`\`\`
-
-The current Agent explicitly routes:
-
-- \`TREATMENT_EXPLANATION\`
-- \`MEDICAL_INTERPRETATION\`
-
-through the SRLM treatment path.
-
----
-
-# 5. V1 — Patient-Specific Treatment Flow
+    Extracted text
+         |
+         v
+    Maximum character window
+         |
+         v
+    Try to move the end backward
+    to a period or newline
+         |
+         v
+    Save chunk
+         |
+         v
+    Move start forward while
+    retaining configured overlap
+         |
+         v
+    Next chunk
 
 Example:
 
-> "Explain my treatment plan and the medicines I was prescribed."
+    +---------------------------+
+    | Chunk 1                   |
+    |                           |
+    +---------------------------+
+                     overlap
+                         +---------------------------+
+                         | Chunk 2                   |
+                         |                           |
+                         +---------------------------+
 
-The actual conceptual flow is:
+The overlap reduces the chance that information near a chunk boundary is completely separated.
 
-\`\`\`text
-User Query
-    |
-    v
-AgentOrchestrator
-    |
-    v
-Intent Detection
-    |
-    v
-TREATMENT_EXPLANATION
-    |
-    v
-PATIENT_DATA Tool
-    |
-    v
-Patient Context
-    |
-    +---- Verified Drug Knowledge
-    |
-    v
-SRLM Treatment Path
-    |
-    v
-Multiple Reasoning Paths
-    |
-    v
-Reflection
-    |
-    v
-Scoring
-    |
-    v
-Synthesis
-    |
-    v
-Medical Safety Pass
-    |
-    v
-Answer
-\`\`\`
-
-The important point is:
-
-> The Agent retrieves the patient's relevant context first and passes that context to \`processTreatmentQuery()\`. This treatment path does **not** run the normal policy vector-retrieval pipeline.
+For a future document-quality improvement, structure-aware clause/table chunking could be considered. That is not part of the current V1 implementation.
 
 ---
 
-# 6. V1 — Full SRLM Policy/Evidence Flow
+# 5. V1 - AgentOrchestrator Workflow
 
-For the direct SRLM path, the pipeline is:
+The AgentOrchestrator is the central routing layer.
 
-\`\`\`text
-Query
-  |
-  v
-Intent Detection
-  |
-  v
-Hybrid Retrieval
-  |
-  v
-Context Validation
-  |
-  +---- insufficient ----> refine query / retry retrieval
-  |
-  v
-Reranking
-  |
-  v
-Policy Clause Classification
-  |
-  v
-Multiple Reasoning Paths
-  |
-  v
-Self Reflection
-  |
-  v
-Contradiction Detection
-  |
-  v
-Scoring
-  |
-  +---- rejected paths removed
-  |
-  v
-Synthesis
-  |
-  v
-Evidence Guardrail
-  |
-  +---- unsafe/unsupported ----> retry reasoning/retrieval
-  |
-  v
-Citation Extraction
-  |
-  v
-Financial/Constraint Reasoning
-  |
-  v
-Structured Answer
-  |
-  v
-Final Response
-\`\`\`
+Its main dependencies include:
 
----
+- IntentDetectionService
+- TaskPlanningService
+- ToolOrchestrator
+- LLMService
+- PromptTemplateService
+- ConfidenceCalibrationService
+- GuardrailService
+- SessionMemoryService
+- SRLMOrchestrator
+- DrugKnowledgeService
+- MedicalResponseSafetyService
 
-# 7. What Each SRLM Stage Does
+## 5.1 Exact high-level flow
 
-## 7.1 Retrieval
+    User Query
+        |
+        v
+    AgentOrchestrator
+        |
+        v
+    Intent Detection
+        |
+        +-------------------------------+
+        |                               |
+        v                               v
+    Treatment / Medical             Other intents
+    interpretation
+        |                               |
+        v                               v
+    SRLM treatment path          Task Planning
+                                        |
+                                        v
+                                  Tool selection
+                                        |
+                                        v
+                                  Execute tools
+                                        |
+                                        v
+                                Combine context
+                                        |
+                         +--------------+--------------+
+                         |                             |
+                         v                             v
+                   No useful context             Useful context
+                         |                             |
+                         v                             v
+                  No-context response             LLM answer
+                                                       |
+                                                       v
+                                                   Guardrails
+                                                       |
+                                                       v
+                                                   Memory
+                                                       |
+                                                       v
+                                                  QueryResponse
 
-Find potentially relevant policy/document chunks.
+The current implementation explicitly routes:
 
-The project uses hybrid retrieval, combining semantic/vector retrieval with keyword-based signals.
+- TREATMENT_EXPLANATION
+- MEDICAL_INTERPRETATION
 
-\`\`\`text
-Query
-  |
-  +--> Vector similarity
-  |
-  +--> Keyword relevance
-  |
-  v
-Candidate chunks
-\`\`\`
-
-**Purpose:** give the reasoning layer relevant evidence instead of the entire document.
+to the SRLM treatment path.
 
 ---
 
-## 7.2 Context Validation
+# 6. V1 - Intent Detection
 
-Retrieval can return relevant-looking but insufficient evidence.
+IntentDetectionService uses an LLM-based classifier to classify the query.
 
-Validation checks whether the retrieved context is sufficient for the question.
+Important intents include:
 
-If it is not sufficient, the current pipeline can refine the query and retry retrieval with a larger candidate set.
+- TREATMENT_EXPLANATION
+- MEDICAL_INTERPRETATION
+- COVERAGE_QUESTION
+- POLICY_DETAILS
+- CLAIM_STATUS
+- BILLING_INQUIRY
+- GENERAL_INFO
 
-**Purpose:** reduce the chance that the LLM answers from incomplete evidence.
+Examples:
+
+    "Explain the medicines my doctor prescribed."
+              |
+              v
+    TREATMENT_EXPLANATION
+
+    "Does my insurance cover hospitalization?"
+              |
+              v
+    COVERAGE_QUESTION
+
+    "What does my policy say about room rent?"
+              |
+              v
+    POLICY_DETAILS
+
+If intent detection fails, the current service falls back to GENERAL_INFO with a lower confidence value.
 
 ---
 
-## 7.3 Reranking
+# 7. V1 - Patient Treatment Workflow
 
-Retrieval produces candidates. Reranking improves their order using additional relevance signals.
+This is one of the most important flows to explain in an interview.
 
-\`\`\`text
-Retrieved chunks
+Example:
+
+    "Explain my treatment plan and the medicines I was prescribed."
+
+## 7.1 Exact workflow
+
+    User Query
+        |
+        v
+    AgentOrchestrator
+        |
+        v
+    Intent Detection
+        |
+        v
+    TREATMENT_EXPLANATION
+        |
+        v
+    PATIENT_DATA tool
+        |
+        v
+    Patient context
+        |
+        +--> Extract mentioned drugs
+        |
+        +--> Retrieve verified drug knowledge
+        |
+        v
+    Enriched patient context
+        |
+        v
+    SRLM processTreatmentQuery()
+        |
+        v
+    Treatment reasoning paths
+        |
+        v
+    Reflection
+        |
+        v
+    Scoring
+        |
+        v
+    Synthesis
+        |
+        v
+    Medical safety checks
+        |
+        v
+    Confidence mapping
+        |
+        v
+    QueryResponse
+        |
+        v
+    React UI
+
+Important implementation detail:
+
+The treatment path receives patient context directly. It does not run the normal hybrid policy-vector retrieval pipeline.
+
+That distinction is important:
+
+    Patient treatment query
+          |
+          v
+    PATIENT_DATA
+          |
+          v
+    Patient context
+          |
+          v
+    SRLM treatment reasoning
+
+rather than:
+
+    Patient treatment query
+          |
+          v
+    Policy vector search
+          |
+          v
+    Policy chunks
+
+---
+
+# 8. V1 - Normal Agent Tool Routing
+
+For non-treatment queries, AgentOrchestrator uses task planning and tool selection.
+
+The current tool mapping includes:
+
+    BILLING_INQUIRY
+          |
+          +--> PATIENT_DATA
+          +--> VECTOR_SEARCH
+
+    COVERAGE_QUESTION
+          |
+          +--> PATIENT_DATA
+          +--> VECTOR_SEARCH
+
+    POLICY_DETAILS
+          |
+          +--> VECTOR_SEARCH
+
+The medical interpretation intent is intercepted earlier and sent through the SRLM treatment path.
+
+The exact tool set can also be influenced by TaskPlanningService for default cases.
+
+---
+
+# 9. V1 - Coverage Question Workflow
+
+Example:
+
+    "Does my insurance cover hospitalization?"
+
+The conceptual runtime flow is:
+
+    User Query
+        |
+        v
+    AgentOrchestrator
+        |
+        v
+    Intent Detection
+        |
+        v
+    COVERAGE_QUESTION
+        |
+        v
+    Task / Tool Selection
+        |
+        +-------------------+
+        |                   |
+        v                   v
+    PATIENT_DATA       VECTOR_SEARCH
+        |                   |
+        +---------+---------+
+                  |
+                  v
+          Combined Context
+                  |
+                  v
+          Confidence Check
+                  |
+                  v
+          LLM Answer Prompt
+                  |
+                  v
+             Guardrails
+                  |
+                  v
+              Memory
+                  |
+                  v
+              Response
+
+This is different from the direct SRLM endpoint.
+
+---
+
+# 10. V1 - Policy Details Workflow
+
+Example:
+
+    "What does my policy say about room-rent limits?"
+
+The Agent can route this to vector search:
+
+    User Query
+        |
+        v
+    Intent Detection
+        |
+        v
+    POLICY_DETAILS
+        |
+        v
+    VECTOR_SEARCH
+        |
+        v
+    Policy context
+        |
+        v
+    Answer generation
+        |
+        v
+    Guardrails
+        |
+        v
+    Response
+
+For deeper evidence-grounded reasoning, the direct SRLM path can be used.
+
+---
+
+# 11. V1 - SRLM Architecture
+
+SRLM is the deeper evidence-grounded reasoning engine.
+
+The direct SRLM pipeline is:
+
+    Query
       |
       v
-Reranker
+    Intent Detection
       |
       v
-Most useful evidence first
-\`\`\`
+    Hybrid Retrieval
+      |
+      v
+    Context Validation
+      |
+      +---- insufficient ----> Query refinement
+      |                              |
+      |                              v
+      |                        Retry retrieval
+      |
+      v
+    Reranking
+      |
+      v
+    Policy Clause Classification
+      |
+      v
+    Multiple Reasoning Paths
+      |
+      v
+    Self Reflection
+      |
+      v
+    Contradiction Detection
+      |
+      v
+    Candidate Scoring
+      |
+      +---- rejected candidates removed
+      |
+      v
+    Synthesis
+      |
+      v
+    Evidence-aware Guardrail
+      |
+      +---- retry required ----> Retry within configured limit
+      |
+      v
+    Citation Extraction
+      |
+      v
+    Constraint Reasoning
+      |
+      v
+    Financial Calculation Validation
+      |
+      v
+    Structured Answer Assembly
+      |
+      v
+    Session Memory
+      |
+      v
+    SRLMResponse
 
-**Purpose:** improve the quality of the context given to reasoning.
+Current SRLM configuration:
 
----
+    default top K = 8
+    retry top K   = 14
+    max attempts  = 2
 
-## 7.4 Multiple Reasoning Paths
-
-Instead of relying on one generated reasoning candidate, SRLM generates multiple candidate reasoning paths from the retrieved evidence.
-
-\`\`\`text
-Evidence
-   |
-   +--> Candidate A
-   +--> Candidate B
-   +--> Candidate C
-\`\`\`
-
-**Purpose:** give the system multiple candidate interpretations that can later be evaluated.
-
----
-
-## 7.5 Reflection
-
-Each reasoning candidate is critically evaluated.
-
-The system looks for issues such as missing evidence or unsupported conclusions.
-
-**Purpose:** separate "generate a conclusion" from "critically examine the conclusion."
-
----
-
-## 7.6 Contradiction Detection
-
-Insurance policies can contain exclusions, limits, exceptions and clauses that modify other clauses.
-
-The contradiction stage checks whether a reasoning candidate conflicts with the retrieved evidence.
-
-**Purpose:** prevent an answer from being based on only one apparently positive clause while ignoring conflicting or limiting evidence.
-
----
-
-## 7.7 Scoring
-
-Candidates are evaluated using the available reasoning/reflection/contradiction information.
-
-Weak or rejected candidates are removed before synthesis.
-
-**Purpose:** prevent unsupported candidates from influencing the final answer.
-
----
-
-## 7.8 Synthesis
-
-The surviving reasoning candidates are combined into one coherent answer.
-
-\`\`\`text
-Candidate A ----+
-Candidate B ----+--> Synthesis --> Answer
-Candidate C ----+
-\`\`\`
-
-**Purpose:** produce one understandable answer instead of returning multiple raw reasoning outputs.
-
----
-
-## 7.9 Guardrails
-
-The final answer is checked against the available evidence and safety rules.
-
-If the answer is not acceptable, the SRLM flow can retry the reasoning path within its configured limits.
-
-**Purpose:** prevent unsupported/fabricated conclusions from reaching the user.
+These values are configuration values, not performance benchmarks.
 
 ---
 
-## 7.10 Citations
+# 12. V1 - Retrieval Pipeline
 
-The system maps answer content back to retrieved evidence chunks.
+The current HybridRetrievalService combines vector and keyword signals.
 
-**Purpose:** make the answer traceable to the source evidence.
+    User Query
+        |
+        +------------------------+
+        |                        |
+        v                        v
+    Vector retrieval       Keyword matching
+        |                        |
+        |                        |
+        +-----------+------------+
+                    |
+                    v
+              Hybrid score
+                    |
+                    v
+              Candidate chunks
+                    |
+                    v
+             Validation
+                    |
+                    v
+              Reranking
+                    |
+                    v
+          Evidence for SRLM
 
----
+The configured weighting is:
 
-# 8. V1 — Important Query Routing Examples
+    embedding/vector signal = 0.70
+    keyword signal           = 0.30
 
-## Example A: Treatment question
+The implementation also handles available vector-store metadata such as distance, score, or similarity.
 
-> "Explain my treatment plan."
+If a distance is supplied, the current implementation converts cosine distance using:
 
-\`\`\`text
-Agent
-  |
-  v
-TREATMENT_EXPLANATION
-  |
-  v
-PATIENT_DATA
-  |
-  v
-Patient Context
-  |
-  v
-SRLM Treatment Reasoning
-  |
-  v
-Answer
-\`\`\`
+    similarity = 1 - distance / 2
 
----
-
-## Example B: Policy coverage question
-
-> "Does my insurance cover hospitalization?"
-
-The Agent can identify this as a coverage question and use the relevant tools, including patient data and vector/policy search where required.
-
-\`\`\`text
-Agent
-  |
-  v
-COVERAGE_QUESTION
-  |
-  +--> PATIENT_DATA
-  |
-  +--> VECTOR_SEARCH
-  |
-  v
-Combined Context
-  |
-  v
-Answer
-\`\`\`
+When an explicit similarity signal is unavailable, the service can fall back to a rank-decayed score. That fallback should not be described as actual cosine similarity.
 
 ---
 
-## Example C: Policy-details question
+# 13. V1 - Retrieval Validation and Retry
 
-> "What does my policy say about room-rent limits?"
+Retrieval is not automatically trusted.
 
-\`\`\`text
-Agent
-  |
-  v
-POLICY_DETAILS
-  |
-  v
-VECTOR_SEARCH
-  |
-  v
-Policy Evidence
-  |
-  v
-Answer
-\`\`\`
+The pipeline first validates whether the retrieved context is sufficient.
+
+    Query
+      |
+      v
+    Retrieve top K
+      |
+      v
+    Validate context
+      |
+      +---- valid ----> Continue
+      |
+      +---- invalid
+              |
+              v
+        Refine query
+              |
+              v
+        Increase top K
+              |
+              v
+        Retrieve again
+              |
+              v
+        Validate again
+
+The retry logic can also add missing entities or policy-coverage cues to the refined query.
+
+The configured retry increases the candidate set from top K = 8 to top K = 14.
 
 ---
 
-# 9. V1 — Legacy RAG Path
+# 14. V1 - Retrieval Reranking
 
-The repository also contains an earlier simpler \`RAGService\` path.
+The current RetrievalRerankerService is deterministic and rule-based.
+
+It is not a neural cross-encoder.
+
+It considers signals such as:
+
+- direct query/group matches
+- coverage cues
+- exclusion cues
+- content length
+- short-content penalty
+
+It then clamps the score and sorts candidates.
+
+    Retrieved candidates
+            |
+            v
+      Rule-based reranker
+            |
+            v
+      Ordered candidates
+            |
+            v
+       SRLM reasoning
+
+This distinction matters in an interview:
+
+    Current V1 = deterministic reranking
+    Future option = learned/neural reranker if evidence shows it is needed
+
+---
+
+# 15. V1 - Reasoning Pipeline
+
+After retrieval and reranking:
+
+    Evidence
+       |
+       v
+    Multiple reasoning paths
+       |
+       +--> Candidate A
+       +--> Candidate B
+       +--> Candidate C
+       |
+       v
+    Reflection
+       |
+       v
+    Contradiction detection
+       |
+       v
+    Candidate scoring
+       |
+       +--> weak/rejected candidates removed
+       |
+       v
+    Synthesis
+       |
+       v
+    One final answer candidate
+
+## 15.1 Multiple reasoning paths
+
+The system creates more than one candidate interpretation.
+
+Purpose:
+
+- avoid relying on one generated conclusion
+- give later evaluation stages multiple candidates to inspect
+
+## 15.2 Reflection
+
+Reflection critiques the generated candidates for issues such as:
+
+- missing evidence
+- unsupported conclusions
+- weak reasoning
+
+## 15.3 Contradiction detection
+
+Insurance policies can contain:
+
+- exclusions
+- limits
+- exceptions
+- conditions
+- clauses that modify other clauses
+
+Contradiction detection checks the candidate reasoning against retrieved evidence for conflicts.
+
+Important implementation detail:
+
+The current SRLM code executes reflection and contradiction detection sequentially. A comment may describe them as parallel, but the current runtime code should not be presented as parallel execution.
+
+## 15.4 Scoring
+
+The scoring stage evaluates the candidates using the reasoning, reflection, and contradiction information available to the pipeline.
+
+Rejected candidates are removed before synthesis.
+
+## 15.5 Synthesis
+
+Surviving candidates are combined into a single structured answer.
+
+---
+
+# 16. V1 - Guardrails and Safety
+
+There are two related safety responsibilities.
+
+## 16.1 Evidence-aware guardrails
+
+The SRLM path checks the synthesized answer against retrieved evidence.
+
+    Synthesized answer
+           |
+           v
+    Evidence guardrail
+           |
+           +---- acceptable ----> Continue
+           |
+           +---- retry needed --> Retry reasoning/retrieval
+           |
+           +---- blocked -------> Safe blocked response
+
+## 16.2 Medical safety for treatment flow
+
+The Agent treatment path performs additional medical safety handling.
+
+The current flow includes:
+
+- prescribing-directive redirection
+- pharmacological claim validation/sanitization
+- confidence mapping from SRLM score to HIGH/MEDIUM/LOW
+
+The system is therefore not simply:
+
+    LLM -> answer
+
+It is:
+
+    LLM/reasoning
+         |
+         v
+    evidence checks
+         |
+         v
+    medical safety checks
+         |
+         v
+    response
+
+---
+
+# 17. V1 - Citations and Structured Answer
+
+After synthesis and guardrails:
+
+    Evidence
+       |
+       v
+    Citation extraction
+       |
+       v
+    Constraint reasoning
+       |
+       v
+    Financial calculation validation
+       |
+       v
+    Structured answer assembly
+       |
+       v
+    Response
+
+The goal is to keep the answer traceable to retrieved evidence and structured enough for the frontend to display fields such as:
+
+- answer
+- confidence
+- intent
+- processing time
+- citations/evidence where available
+
+---
+
+# 18. V1 - Session Memory
+
+The current query paths use SessionMemoryService.
 
 Conceptually:
 
-\`\`\`text
-Query
-  |
-  v
-Vector Search
-  |
-  v
-Context
-  |
-  v
-LLM
-  |
-  v
-Answer
-\`\`\`
+    Request
+      |
+      v
+    Process query
+      |
+      v
+    Generate response
+      |
+      v
+    Store relevant session memory
+      |
+      v
+    Future query can use session context
 
-This is simpler than SRLM.
-
-It is useful to understand the evolution:
-
-\`\`\`text
-Simple RAG
-   |
-   v
-Agent routing
-   |
-   v
-SRLM evidence-grounded reasoning
-\`\`\`
-
-The important interview point is that these are not three competing systems. The repository contains an older/simple RAG path alongside the newer Agent/SRLM architecture.
+This is part of the application-level conversation flow. It should not be confused with the vector database, which stores document evidence.
 
 ---
 
-# 10. V2 — Scaling & Latency Evolution
+# 19. V1 - Legacy RAG Path
 
-V2 does not fundamentally change the product. It improves the ability of the existing architecture to handle more traffic and control latency.
-
-The main goals are:
-
-\`\`\`text
-V1:
-"It works."
-
-V2:
-"It continues working as traffic grows,
-and we understand and control latency."
-\`\`\`
-
----
-
-# 11. V2 — Horizontal Scaling
-
-The Spring Boot query layer should remain stateless so multiple instances can serve requests.
-
-\`\`\`text
-                         Load Balancer
-                              |
-             +----------------+----------------+
-             |                |                |
-             v                v                v
-        Backend 1        Backend 2        Backend 3
-             |                |                |
-             +----------------+----------------+
-                              |
-                 Shared data/services
-\`\`\`
-
-Instead of making one JVM larger indefinitely, capacity can increase by adding instances.
-
-**Reason:** horizontal scaling increases request-serving capacity and provides better fault isolation.
-
----
-
-# 12. V2 — Scale Document Processing Independently
-
-Query serving and document ingestion have different workloads.
-
-Keep RabbitMQ between the API and processing workers:
-
-\`\`\`text
-Upload
-  |
-  v
-RabbitMQ
-  |
-  +------> Worker 1
-  |
-  +------> Worker 2
-  |
-  +------> Worker 3
-  |
-  v
-Extraction / Chunking / Embeddings / Storage
-\`\`\`
-
-When document ingestion increases, workers can be scaled independently from API instances.
-
-**Reason:** a large ingestion spike should not consume all resources needed by interactive query serving.
-
----
-
-# 13. V2 — Database Protection
-
-As backend instances increase, the database becomes a shared bottleneck.
-
-Use:
-
-- bounded database connection pools
-- appropriate indexes based on actual query patterns
-- query-plan analysis for slow queries
-- appropriate vector indexing and retrieval tuning
-
-The principle is:
-
-\`\`\`text
-More API instances
-       |
-       v
-More potential DB connections
-       |
-       v
-Must protect the database
-\`\`\`
-
-**Do not simply increase the database connection pool without limits.**
-
-That can turn application traffic into a database connection storm.
-
----
-
-# 14. V2 — RAG/Vector Retrieval Scaling
-
-The retrieval path is:
-
-\`\`\`text
-Query
-  |
-  v
-Embedding
-  |
-  v
-Vector Search
-  |
-  v
-Candidate Chunks
-  |
-  v
-Reranking
-\`\`\`
-
-As the number of stored chunks grows, vector retrieval needs to remain efficient.
-
-The V2 direction is:
-
-\`\`\`text
-Query Vector
-     |
-     v
-Approximate / indexed vector search
-     |
-     v
-Small candidate set
-     |
-     v
-Application reranking
-\`\`\`
-
-The principle is to avoid expensive work over the entire corpus and keep the reranking stage focused on a manageable candidate set.
-
----
-
-# 15. V2 — Latency Decomposition
-
-Do not treat "SRLM latency" as one number.
-
-A request can contain multiple stages:
-
-\`\`\`text
-Total Latency
-    =
-API/network
-+
-Intent Detection
-+
-Embedding
-+
-Retrieval
-+
-Reranking
-+
-Reasoning
-+
-Reflection
-+
-Scoring
-+
-Synthesis
-+
-Guardrails
-\`\`\`
-
-The actual bottleneck should be measured rather than assumed.
-
-For example:
-
-\`\`\`text
-Request = 5 seconds
-
-Intent       300 ms
-Retrieval     80 ms
-Reranking     20 ms
-Reasoning   1700 ms
-Reflection   900 ms
-Scoring       30 ms
-Synthesis    900 ms
-Guardrail    400 ms
-Other        670 ms
-\`\`\`
-
-This example is illustrative only, not a benchmark for MediSureAI.
-
-The key engineering question is:
-
-> **Which stage consumes most of the request's latency budget?**
-
----
-
-# 16. V2 — Adaptive Reasoning Depth
-
-Not every query needs the most expensive reasoning path.
-
-A simple lookup should not necessarily pay for the full reasoning pipeline.
+The repository also contains an older RAGService.
 
 Conceptually:
 
-\`\`\`text
-                    Query
-                      |
-                      v
-               Complexity / risk
-                 assessment
-                 /          \
-                /            \
-               v              v
-          Simple query    Complex/high-risk
-               |               |
-               v               v
-        Lightweight path    Full SRLM
-\`\`\`
+    Query
+      |
+      v
+    Retrieve context
+      |
+      v
+    LLM
+      |
+      v
+    Answer
 
-For example:
+The architectural evolution is:
 
-\`\`\`text
-"What is my policy number?"
-\`\`\`
+    Simple RAG
+        |
+        v
+    Agent routing
+        |
+        v
+    SRLM evidence-grounded reasoning
+
+The legacy RAGService should not be presented as the main V1 reasoning architecture when discussing the newer Agent/SRLM flow.
+
+---
+
+# 20. V1 - Complete Policy Query Workflow
+
+For a policy/evidence question handled through SRLM, the complete pipeline is:
+
+    User
+      |
+      v
+    React UI
+      |
+      v
+    POST /api/srlm
+      |
+      v
+    SRLMQueryController
+      |
+      v
+    SRLMOrchestrator
+      |
+      v
+    Intent Detection
+      |
+      v
+    Hybrid Retrieval
+      |
+      +--> optional document filter
+      |
+      v
+    Context Validation
+      |
+      +--> refine + retry if insufficient
+      |
+      v
+    Reranking
+      |
+      v
+    Policy Clause Classification
+      |
+      v
+    Generate Multiple Reasoning Paths
+      |
+      v
+    Reflection
+      |
+      v
+    Contradiction Detection
+      |
+      v
+    Scoring
+      |
+      v
+    Remove rejected paths
+      |
+      v
+    Synthesis
+      |
+      v
+    Evidence-aware Guardrail
+      |
+      +--> retry if required
+      |
+      v
+    Citation Extraction
+      |
+      v
+    Constraint / Financial Validation
+      |
+      v
+    Structured Answer Assembly
+      |
+      v
+    Session Memory
+      |
+      v
+    SRLMResponse
+      |
+      v
+    React UI
+
+This is the core V1 workflow to remember for interviews.
+
+---
+
+# 21. V2 - Design Goal
+
+V2 is not "add more technologies."
+
+The goal is:
+
+    V1:
+    Make the system work correctly.
+
+    V2:
+    Make the system handle more traffic,
+    control latency, and remain observable.
+
+The six main areas are:
+
+1. Horizontal scaling
+2. Independent async worker scaling
+3. Database/vector-store protection
+4. Latency optimization
+5. Targeted caching and streaming
+6. Observability and load testing
+
+---
+
+# 22. V2 - Stateless Query Layer
+
+The query-serving Spring Boot layer should be stateless so requests can be distributed across multiple instances.
+
+    Users
+      |
+      v
+    Load Balancer
+      |
+      +----------------+----------------+
+      |                |                |
+      v                v                v
+    API 1            API 2            API 3
+      |                |                |
+      +----------------+----------------+
+                       |
+                       v
+              Shared dependencies
+
+Shared state remains outside individual API instances:
+
+- PostgreSQL
+- PGVector
+- MongoDB
+- RabbitMQ
+- Redis if introduced
+- external LLM/AI services
+
+This allows instances to be added or removed without moving user state between JVMs.
+
+---
+
+# 23. V2 - Independent Document Workers
+
+Query traffic and document ingestion have different workload characteristics.
+
+The V2 design keeps RabbitMQ between upload requests and document workers.
+
+    Upload API
+        |
+        v
+    RabbitMQ
+        |
+        +--------> Worker 1
+        |
+        +--------> Worker 2
+        |
+        +--------> Worker 3
+        |
+        v
+    Extraction
+        |
+        v
+    Chunking
+        |
+        v
+    Embeddings
+        |
+        v
+    Vector storage
+
+If document uploads increase, worker count can increase independently from query-serving API instances.
+
+This prevents a document-processing spike from consuming all resources needed for interactive queries.
+
+---
+
+# 24. V2 - Database Protection
+
+Horizontal API scaling increases pressure on shared databases.
+
+The V2 principles are:
+
+- bounded DB connection pools
+- indexes based on real query patterns
+- query-plan analysis
+- avoid unbounded concurrent database work
+- tune vector retrieval/indexing for corpus size
+
+The important relationship is:
+
+    More API instances
+          |
+          v
+    More concurrent requests
+          |
+          v
+    More DB demand
+          |
+          v
+    Protect shared DB resources
+
+Do not simply keep increasing the connection pool.
+
+A large pool can create a connection storm and move the bottleneck from the application to the database.
+
+---
+
+# 25. V2 - Vector Retrieval Scaling
+
+The current V1 retrieval pipeline is:
+
+    Query
+      |
+      v
+    Vector search + keyword signal
+      |
+      v
+    Candidate chunks
+      |
+      v
+    Rule-based reranking
+
+For a larger corpus, the V2 direction is:
+
+    Query
+      |
+      v
+    Query embedding
+      |
+      v
+    Indexed / approximate vector search
+      |
+      v
+    Small candidate set
+      |
+      v
+    Application reranking
+      |
+      v
+    SRLM
+
+The important scaling idea is to avoid expensive processing over the entire corpus.
+
+Do not claim a specific vector index or capacity number unless it has actually been configured and benchmarked.
+
+---
+
+# 26. V2 - Latency Decomposition
+
+Do not treat "SRLM takes X seconds" as one undifferentiated number.
+
+Break the request into stages:
+
+    Total latency
+        |
+        +--> API/network
+        +--> Intent detection
+        +--> Query embedding
+        +--> Retrieval
+        +--> Validation
+        +--> Reranking
+        +--> Reasoning
+        +--> Reflection
+        +--> Contradiction checks
+        +--> Scoring
+        +--> Synthesis
+        +--> Guardrails
+        +--> Response serialization
+
+Measure each stage.
+
+Example only:
+
+    Intent detection       300 ms
+    Retrieval               80 ms
+    Reranking               20 ms
+    Reasoning             1700 ms
+    Reflection             900 ms
+    Scoring                 30 ms
+    Synthesis              900 ms
+    Guardrail              400 ms
+    Other                  670 ms
+    -----------------------------
+    Total                 5000 ms
+
+The numbers above are illustrative and are not MediSureAI benchmark results.
+
+The engineering question is:
+
+    Which stage is consuming the latency budget?
+
+---
+
+# 27. V2 - Adaptive Reasoning Depth
+
+Not every query needs the full SRLM pipeline.
+
+Conceptually:
+
+                         Query
+                           |
+                           v
+                  Complexity / risk
+                      assessment
+                    /             \
+                   /               \
+                  v                 v
+             Simple query     Complex/high-risk
+                  |                 |
+                  v                 v
+          Lightweight path       Full SRLM
+
+Example:
+
+    "What is my policy number?"
 
 does not need the same reasoning depth as:
 
-\`\`\`text
-"Does this treatment qualify under my policy
-given these exclusions and conditions?"
-\`\`\`
+    "Does this treatment qualify under my policy
+     given these exclusions and conditions?"
 
-**Reason:** reduce unnecessary LLM computation and therefore reduce latency and cost.
+The V2 goal is to avoid expensive reasoning when it does not improve the answer.
 
-This is a V2 design direction, not a claim that V1 already implements adaptive reasoning depth.
+This is a design direction, not a V1 feature claim.
 
 ---
 
-# 17. V2 — Parallelize Independent Work
+# 28. V2 - Parallel Independent Work
 
-Some reasoning checks can be performed independently.
+Some reasoning stages can potentially run concurrently if they do not depend on each other's output.
 
-Conceptually:
+For example:
 
-\`\`\`text
-             Reasoning Candidates
-                    |
-             +------+------+
-             |             |
-             v             v
-        Reflection   Contradiction Check
-             |             |
-             +------+------+
-                    |
-                    v
-                 Scoring
-\`\`\`
+    Reasoning candidates
+           |
+           +----------------------+
+           |                      |
+           v                      v
+       Reflection          Contradiction check
+           |                      |
+           +----------+-----------+
+                      |
+                      v
+                   Scoring
 
-If independent operations are executed concurrently, their wall-clock contribution can approach the slower operation rather than the sum of both.
+If both operations are independent, parallel execution can reduce wall-clock latency.
 
-**Reason:** reduce end-to-end latency.
+Important:
 
-The current code should not be described as fully parallel merely because the SRLM documentation/comment mentions parallelism. This diagram describes the V2 optimization direction.
+The current V1 implementation should not be described as doing this. V2 is where this optimization belongs.
 
 ---
 
-# 18. V2 — Targeted Caching
+# 29. V2 - Targeted Caching
 
-Caching should be applied to expensive, repeatable work rather than added everywhere.
+Caching should target expensive and repeatable work.
 
-Potential candidates include:
+## 29.1 Embedding cache
 
-### Embedding cache
+    Text
+      |
+      v
+    Cache lookup
+      |
+      +---- hit ----> Existing embedding
+      |
+      +---- miss ---> Generate embedding
+                          |
+                          v
+                        Cache
 
-\`\`\`text
-Text
- |
- +--> Cache hit -> existing embedding
- |
- +--> Cache miss -> generate embedding -> cache
-\`\`\`
+## 29.2 Retrieval cache
 
-### Retrieval cache
+For suitable repeated queries:
 
-For appropriate repeated queries, retrieved evidence can potentially be cached using a key that includes relevant document/policy version information.
+    Query + relevant policy/document version
+                 |
+                 v
+             Cache lookup
+                 |
+          +------+------+
+          |             |
+         hit           miss
+          |             |
+          v             v
+    Cached evidence   Retrieval
+                          |
+                          v
+                       Cache
 
-A cache must be invalidated or versioned when its underlying source changes.
+Cache keys should include relevant document/policy version information so old evidence is not reused after the source changes.
 
-**Reason:** avoid repeating expensive computation while preventing stale answers.
+Do not cache every answer blindly. Medical and insurance data can become stale or user-specific.
 
 ---
 
-# 19. V2 — Streaming and Perceived Latency
+# 30. V2 - Streaming
 
 Total response time and perceived response time are different.
 
-For an LLM response:
+    Request
+       |
+       v
+    Model generation
+       |
+       v
+    Time To First Token
+       |
+       v
+    Stream tokens
+       |
+       v
+    Complete response
 
-\`\`\`text
-Request
-   |
-   v
-Time To First Token (TTFT)
-   |
-   v
-Tokens stream
-   |
-   v
-Complete answer
-\`\`\`
+Streaming can improve perceived responsiveness even when total model computation remains similar.
 
-Streaming can allow the user to see the response beginning while the complete answer is still being generated.
-
-**Reason:** improve perceived responsiveness even when total computation cannot be eliminated.
-
----
-
-# 20. V2 — Rate Limiting and Backpressure
-
-Expensive AI requests should not be allowed to grow without bound.
-
-Conceptually:
-
-\`\`\`text
-Users
-  |
-  v
-Rate Limiting / Admission Control
-  |
-  v
-Backend
-  |
-  v
-Bounded AI workload
-\`\`\`
-
-For document processing:
-
-\`\`\`text
-Uploads
-   |
-   v
-RabbitMQ
-   |
-   v
-Bounded worker concurrency
-\`\`\`
-
-**Reason:** protect the application, database, vector store and external AI services during traffic spikes.
+This is a UX/latency optimization, not a replacement for fixing the actual slow stage.
 
 ---
 
-# 21. V2 — Observability
+# 31. V2 - Rate Limiting and Backpressure
 
-To improve latency, first measure it.
+AI requests are expensive and shared dependencies have finite capacity.
 
-A request should be traceable across stages:
+Query path:
 
-\`\`\`text
-Trace ID: abc123
+    Users
+      |
+      v
+    Rate limiting
+      |
+      v
+    Admission control
+      |
+      v
+    Backend
+      |
+      v
+    Bounded AI workload
+      |
+      v
+    Shared dependencies
 
-Agent
- └── Intent Detection
+Document path:
 
-SRLM
- ├── Retrieval
- ├── Reranking
- ├── Reasoning
- ├── Reflection
- ├── Scoring
- ├── Synthesis
- └── Guardrails
-\`\`\`
+    Uploads
+      |
+      v
+    RabbitMQ
+      |
+      v
+    Bounded worker concurrency
+      |
+      v
+    Extraction / embeddings / storage
 
-Important measurements:
+The purpose is to prevent traffic spikes from overwhelming:
 
-- request throughput
+- Spring Boot instances
+- PostgreSQL
+- PGVector
+- MongoDB
+- RabbitMQ consumers
+- external AI services
+
+---
+
+# 32. V2 - Observability
+
+Latency optimization starts with measurement.
+
+A distributed trace should conceptually show:
+
+    Trace ID
+      |
+      +--> Agent
+      |      |
+      |      +--> Intent Detection
+      |
+      +--> SRLM
+             |
+             +--> Retrieval
+             +--> Validation
+             +--> Reranking
+             +--> Reasoning
+             +--> Reflection
+             +--> Scoring
+             +--> Synthesis
+             +--> Guardrails
+
+Important metrics:
+
+- request throughput / RPS
 - error rate
 - p50 latency
 - p95 latency
 - p99 latency
-- LLM latency
+- intent detection latency
 - retrieval latency
+- LLM latency
 - token usage
 - database latency
 - queue depth
 - worker processing time
+- CPU and memory usage
+- DB connection pool usage
 
-### Why p95/p99?
+Why p95 and p99 matter:
 
-Average latency can hide slow requests.
+    p50 = typical request
+    p95 = slow tail
+    p99 = extreme tail
 
-\`\`\`text
-p50 -> typical request
-p95 -> slower tail
-p99 -> extreme/common tail behavior
-\`\`\`
-
-This gives a better picture of user experience under load.
+Average latency can hide the requests that users experience as very slow.
 
 ---
 
-# 22. V2 — Load Testing
+# 33. V2 - Load Testing
 
-Do not claim a capacity number without measuring it.
+Do not claim:
 
-A proper benchmark should vary:
+    "MediSureAI can handle 10,000 requests/sec"
 
-\`\`\`text
-Concurrency
-   |
-   +--> 10
-   +--> 50
-   +--> 100
-   +--> ...
-\`\`\`
+unless it has actually been measured.
 
-and record:
+Instead, load test the system.
 
-\`\`\`text
-RPS
-p50
-p95
-p99
-error rate
-CPU
-memory
-DB connections
-queue depth
-LLM latency
-\`\`\`
+    Increase concurrency
+          |
+          +--> 10
+          +--> 50
+          +--> 100
+          +--> 200
+          +--> ...
+          |
+          v
+    Record:
+      RPS
+      p50
+      p95
+      p99
+      error rate
+      CPU
+      memory
+      DB connections
+      queue depth
+      LLM latency
 
-The benchmark should use realistic query mixes rather than only a single easy query.
+Use a realistic query mix:
+
+- simple policy lookup
+- coverage question
+- patient treatment question
+- complex policy reasoning
+- document upload workload
+
+This makes the capacity result meaningful.
 
 ---
 
-# 23. V1 vs V2
+# 34. V2 - End-to-End Architecture
+
+The V2 target architecture is:
+
+    +----------------------+
+    |        Users         |
+    +----------+-----------+
+               |
+               v
+    +----------------------+
+    |    Load Balancer     |
+    +----------+-----------+
+               |
+       +-------+-------+-------+
+       |               |       |
+       v               v       v
+    API 1            API 2   API 3
+       |               |       |
+       +-------+-------+-------+
+               |
+       +-------+----------------------+
+       |                              |
+       v                              v
+    Query Path                    Upload Path
+       |                              |
+       v                              v
+    Agent / SRLM                  RabbitMQ
+       |                              |
+       |                    +---------+---------+
+       |                    |                   |
+       |                    v                   v
+       |                 Worker 1            Worker 2
+       |                    |                   |
+       |                    +---------+---------+
+       |                              |
+       |                              v
+       |                     Tika / Chunking
+       |                              |
+       |                              v
+       |                         Embeddings
+       |                              |
+       +----------------------+-------+
+                              |
+                              v
+                    +----------------------+
+                    | PostgreSQL + PGVector|
+                    +----------------------+
+                              |
+                    +---------+---------+
+                    |                   |
+                    v                   v
+                 MongoDB          External LLM/AI
+
+    +--------------------------------------------------+
+    | Observability: traces, metrics, logs, p50/p95/p99|
+    +--------------------------------------------------+
+
+The V2 design adds scale and protection around the V1 core rather than replacing the Agent/SRLM architecture.
+
+---
+
+# 35. V1 vs V2
 
 | Area | V1 | V2 |
 |---|---|---|
-| API | Functional Spring Boot backend | Horizontally scalable stateless instances |
-| Ingestion | Async RabbitMQ processing | Independently scalable workers |
-| Retrieval | Hybrid retrieval + reranking | Indexed/tuned retrieval at larger scale |
-| Reasoning | Full SRLM pipeline where required | Adaptive reasoning depth |
-| Expensive stages | Pipeline-driven | Parallelize independent work |
-| Caching | Not a core V1 dependency | Targeted caching of reusable computation |
-| Database | PostgreSQL/PGVector | Pooling, indexes and query tuning |
-| UX latency | End-to-end response | TTFT + streaming where appropriate |
-| Protection | Basic application flow | Rate limiting + bounded concurrency/backpressure |
-| Observability | Processing time/debug information | Distributed traces + latency percentiles |
-| Capacity | Functional | Load-tested and measured |
+| Query API | Spring Boot backend | Stateless horizontally scaled instances |
+| Routing | AgentOrchestrator | Same routing, optimized for scale |
+| Treatment | Patient data -> SRLM treatment path | Same flow with controlled resource usage |
+| Policy reasoning | SRLM pipeline | Same pipeline with latency optimization |
+| Ingestion | RabbitMQ async workers | Independently scalable workers |
+| Retrieval | Hybrid retrieval + rule-based reranking | Indexed/tuned retrieval at larger scale |
+| Database | PostgreSQL / PGVector / MongoDB | Pooling, indexes, query tuning |
+| Reasoning depth | Fixed flow where SRLM is used | Adaptive depth for suitable queries |
+| Parallelism | Sequential current implementation | Parallelize independent stages |
+| Cache | Not a core dependency | Targeted caching where safe |
+| Response UX | Normal response | Streaming / TTFT optimization |
+| Protection | Application flow | Rate limiting, bounded concurrency, backpressure |
+| Observability | Existing processing information | Distributed traces and latency percentiles |
+| Capacity | Functional | Measured through load testing |
 
 ---
 
-# 24. V2 End-to-End Architecture
+# 36. What Is Actually V1 vs V2?
 
-\`\`\`text
-                              USERS
-                                |
-                                v
-                         Load Balancer
-                                |
-              +-----------------+-----------------+
-              |                 |                 |
-              v                 v                 v
-         Backend 1         Backend 2         Backend 3
-              |                 |                 |
-              +-----------------+-----------------+
-                                |
-                    +-----------+-----------+
-                    |                       |
-                    v                       v
-               Query Path             Upload Path
-                    |                       |
-                    v                       v
-              Agent / SRLM              RabbitMQ
-                    |                       |
-                    |                +------+------+
-                    |                |             |
-                    |                v             v
-                    |             Worker 1      Worker 2
-                    |                |             |
-                    |                +------+------+
-                    |                       |
-                    |                       v
-                    |              Extraction / Chunking
-                    |                       |
-                    |                       v
-                    |                  Embeddings
-                    |                       |
-                    +-----------+-----------+
-                                |
-                                v
-                       PostgreSQL + PGVector
-                                |
-                                v
-                            MongoDB
-                                |
-                                v
-                         External LLM/AI
-                                |
-                                v
-                            Response
+This section is intentionally explicit so there is no interview ambiguity.
 
-        +------------------------------------------------+
-        | Observability: traces, metrics, p50/p95/p99   |
-        +------------------------------------------------+
-\`\`\`
+## Implemented / present in V1
 
----
+- React frontend
+- Spring Boot backend
+- AgentOrchestrator
+- LLM-based intent detection
+- task planning
+- tool orchestration
+- patient data retrieval
+- hybrid retrieval
+- vector search
+- keyword relevance signal
+- context validation and retry
+- deterministic reranking
+- policy clause classification
+- multiple reasoning paths
+- reflection
+- contradiction detection
+- candidate scoring
+- synthesis
+- evidence-aware guardrails
+- citation extraction
+- constraint reasoning
+- financial calculation validation
+- structured answer assembly
+- session memory
+- RabbitMQ document-processing workflow
+- Apache Tika extraction
+- character-based chunking with overlap and boundary snapping
+- MongoDB document/content storage
+- PGVector-backed retrieval
+- medical safety checks for treatment responses
+- legacy RAGService path
 
-# 25. Interview Summary
+## V2 design directions
 
-### V1
-
-> "MediSureAI uses an Agent layer to classify and route queries, while SRLM provides deeper evidence-grounded reasoning. For policy questions, SRLM retrieves and validates relevant document chunks, reranks them, generates multiple reasoning candidates, reflects on them, checks contradictions, scores them, synthesizes the surviving candidates, and applies evidence-aware guardrails and citations. For patient-specific treatment queries, the Agent first retrieves patient context through the patient-data tool and passes that context into the SRLM treatment path."
-
-### V2
-
-> "For scale, I'd keep the query-serving layer stateless and horizontally scale it behind a load balancer, while scaling document-processing workers independently through RabbitMQ. For latency, I'd trace each stage of the Agent and SRLM pipeline, identify the actual bottleneck, parallelize independent work, use targeted caching, avoid full reasoning for simple queries through adaptive reasoning depth, and use streaming to improve time-to-first-token. I'd protect shared dependencies with bounded connection pools, rate limiting and backpressure, and validate the design through load tests using p50, p95 and p99 rather than making unmeasured capacity claims."
+- multiple stateless API instances behind a load balancer
+- independently scaled document workers
+- bounded and tuned database access
+- vector indexing/retrieval optimization for larger scale
+- latency decomposition and tracing
+- adaptive reasoning depth
+- parallel execution of independent reasoning stages
+- targeted Redis or equivalent caching where justified
+- streaming responses
+- rate limiting
+- backpressure
+- distributed tracing
+- p50/p95/p99 monitoring
+- realistic load testing
 
 ---
 
-# 26. Core Mental Model
+# 37. Interview Explanation - V1
 
-\`\`\`text
-V1
-                    MAKE IT WORK
-                         |
-                         v
+A clean answer is:
+
+> "MediSureAI has two important layers in the query path. The Agent layer understands the intent and decides what information or tools are needed. The SRLM layer is used when deeper evidence-grounded reasoning is required. For a policy question, SRLM retrieves relevant document chunks using hybrid retrieval, validates the context, reranks the candidates, generates multiple reasoning paths, reflects on them, checks contradictions, scores the candidates, synthesizes the survivors, and applies evidence-aware guardrails and citations. For a patient-specific treatment question, the Agent first retrieves patient context through the patient-data tool and passes that context into the SRLM treatment path."
+
+---
+
+# 38. Interview Explanation - V2
+
+A clean answer is:
+
+> "For V2, I would keep the query-serving layer stateless and horizontally scale it behind a load balancer. Document processing can scale independently through RabbitMQ workers because ingestion and interactive queries have different workloads. For latency, I would trace every stage of the Agent and SRLM pipeline, identify the real bottleneck, parallelize independent work, use targeted caching where safe, avoid full reasoning for simple queries through adaptive reasoning depth, and use streaming to improve time-to-first-token. I would protect shared dependencies with bounded connection pools, rate limiting and backpressure, and validate the design using realistic load tests and p50, p95 and p99 latency rather than guessing capacity."
+
+---
+
+# 39. Core Mental Model
+
+    V1
+                 MAKE IT WORK
+                      |
+                      v
               Agent + RAG + SRLM
-                         |
-                         v
-                  Evidence-grounded
-                     answers
+                      |
+                      v
+             Evidence-grounded
+                  answers
 
 
-V2
-                   MAKE IT SCALE
-                         |
-             +-----------+-----------+
-             |                       |
-             v                       v
-          SCALE                    LATENCY
-             |                       |
-      Stateless API          Measure every stage
-      Async workers           Reduce unnecessary work
-      DB protection           Parallelize
-      Vector tuning           Cache
-      Backpressure            Stream
-             |                       |
-             +-----------+-----------+
-                         |
-                         v
-                    Load Test
-\`\`\`
+    V2
+                MAKE IT SCALE
+                      |
+             +--------+--------+
+             |                 |
+             v                 v
+           SCALE            LATENCY
+             |                 |
+      Stateless API      Measure every stage
+      Async workers      Reduce unnecessary work
+      DB protection      Parallelize
+      Vector tuning      Cache
+      Backpressure       Stream
+             |                 |
+             +--------+--------+
+                      |
+                      v
+                  Load test
 
-The main rule for both versions is:
+The main rule is:
 
-> **Do not add a component just because it is popular. Add it when it solves a specific bottleneck in MediSureAI.**
+> Add a component only when it solves a specific MediSureAI bottleneck.
+
+Do not describe a V2 optimization as an existing V1 feature, and do not claim a performance number that has not been benchmarked.
