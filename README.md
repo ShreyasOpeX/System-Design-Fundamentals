@@ -36,6 +36,7 @@ The goal is not to memorize diagrams. Each note explains what problem a componen
 - [File Storage & Upload](docs/07-core-systems/file-storage-upload.md)
 - [Search Engine & Autocomplete](docs/07-core-systems/search-autocomplete.md)
 - [WhatsApp-like Chat](docs/07-core-systems/whatsapp-chat.md)
+- [TradeSentry — Distributed AML Transaction Monitoring](docs/07-core-systems/tradesentry.md)
 
 ### 08 — Infrastructure
 - [Distributed ID Generator](docs/08-infrastructure/distributed-id-generator.md)
