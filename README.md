@@ -37,6 +37,7 @@ The goal is not to memorize diagrams. Each note explains what problem a componen
 - [Search Engine & Autocomplete](docs/07-core-systems/search-autocomplete.md)
 - [WhatsApp-like Chat](docs/07-core-systems/whatsapp-chat.md)
 - [TradeSentry — Distributed AML Transaction Monitoring](docs/07-core-systems/tradesentry.md)
+- [MediSureAI — V1 & V2 Architecture](docs/07-core-systems/medisure-ai.md)
 
 ### 08 — Infrastructure
 - [Distributed ID Generator](docs/08-infrastructure/distributed-id-generator.md)
