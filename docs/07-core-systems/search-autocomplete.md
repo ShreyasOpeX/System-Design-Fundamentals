@@ -106,3 +106,55 @@ A product may appear in the primary DB before it appears in the search index. De
 ## Interview takeaway
 
 > Search is not “query the DB faster.” It is a separate derived data model optimized around retrieval, ranking, and query latency.
+
+---
+
+## Production engineering appendix: Search, ranking, and index recovery
+
+### What, why and where
+
+Search returns ranked matching documents; autocomplete suggests completions from prefixes and context. Both are derived views, not authoritative product/inventory state. Use inverted indexes for text search, prefix data structures for suggestions and source DB for final checkout validation.
+
+### Internal working and architecture
+
+Source database emits committed updates via CDC/outbox. Indexer normalizes/tokenizes text, writes document with version to index shard; refresh makes changes searchable. Query coordinator parses query, fans out to relevant shards, each computes local candidates; merge global top K with stable tie-break, optionally rerank. Autocomplete may use trie/FST plus top suggestions per prefix, popularity and locale/context scores.
+
+```mermaid
+flowchart LR
+ D[(Catalog DB)] -->|CDC or outbox| Q[(Event log)]
+ Q --> I[Indexer: analysis + versions]
+ I --> S1[(Search shard A)]
+ I --> S2[(Search shard B)]
+ U[Query client] --> C[Search coordinator]
+ C --> S1
+ C --> S2
+ S1 --> M[Merge top K and rerank]
+ S2 --> M
+ M --> U
+```
+
+### Algorithms, design choices and worked example
+
+Inverted index maps term→posting list (document IDs and optional positions/frequencies); intersect sorted postings in O(m+n) for two lists, use skip/optimized structures in engines. BM25-like scoring balances term frequency saturation, rarity and document length; actual implementation varies. Prefix trie insert/search O(prefix length) to locate node plus output cost; storing precomputed top-K reduces per-query traversal but adds memory/update complexity. Query each shard top K then k-way merge using max heap; deep offset requires large candidate sets, use search_after with stable sort and point-in-time where supported. Reindex: build new index from snapshot, replay updates to catch up, validate counts/search relevance, atomically switch alias, keep old for rollback.
+
+### Production failures and recovery
+
+| Failure | Response |
+|---|---|
+| Index lag / stale price | Measure event-to-search freshness, scale indexer; checkout revalidates source DB. |
+| One shard slow | Per-shard timing, cap fan-out, timeout, replica route; partial responses clearly labeled if allowed. |
+| Out-of-order events | Document version check; tombstones for deletes, don't resurrect older records. |
+| Mapping change breaks index | Build versioned index and alias cutover; replay stream and verify before switch. |
+| Hot prefix or expensive wildcard | Prefix cache, minimum prefix length, query complexity/timeout limit, rate limits. |
+
+### Interview questions and answers
+
+**Q: Why not LIKE '%term%' on SQL?** May scan many rows, limited ranking/analyzers; purpose-built index accelerates relevant query patterns.
+
+**Q: Why search eventual?** Async projection scales independently; source remains authoritative.
+
+**Q: Trie vs inverted index?** Trie finds prefixes; inverted index finds documents containing analyzed terms.
+
+### Related concepts and further reading
+
+[Indexes](../03-databases/indexing.md) · [Kafka](../05-messaging/kafka.md) · [Caching](../04-performance/caching.md)

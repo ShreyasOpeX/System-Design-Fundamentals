@@ -119,3 +119,59 @@ Local caching, replicated hot values, CDN caching, or request coalescing can red
 ## Interview takeaway
 
 > Keep redirect latency on a short, read-optimized path and move analytics and non-critical processing off that path.
+
+---
+
+## Production engineering appendix: Production reasoning: redirect and creation
+
+### What, why and where
+
+URL shortener is read-heavy: create durable mapping once, resolve short code on redirects, emit analytics independently. A redirect must not depend on analytics availability. Define custom domain, alias uniqueness, expiry, abuse prevention and redirect semantics; use 302/307 for mutable or analytics-sensitive cases, permanent 301/308 only when durable client caching is intended.
+
+### Internal working and architecture
+
+Create validates URL scheme/size and abuse policy, generates unique code or claims requested alias with DB constraint, stores owner/expiry and returns link. Redirect checks cache then authoritative mapping; validate expiry and policy, respond Location header. Publish analytics asynchronously without blocking redirect, using best-effort or durable intent depending business requirement.
+
+```mermaid
+sequenceDiagram
+ participant U as Browser
+ participant S as Shortener
+ participant C as Redis
+ participant D as Mapping DB
+ participant Q as Analytics events
+ U->>S: GET short code
+ S->>C: Lookup
+ alt Miss
+ S->>D: Resolve unexpired code
+ D-->>S: Mapping
+ S->>C: Populate TTL bounded by expiry
+ end
+ S-->>U: Redirect with Location
+ S-->>Q: Asynchronous click event
+```
+
+### Algorithms, design choices and worked example
+
+Base62 7 characters has 62^7≈3.52 trillion possibilities. Random allocation collision probability increases with occupied fraction; enforce UNIQUE(code) and bounded regenerate. Sequential unique ID + Base62 avoids random collisions but predictable aliases; public random codes are not authorization. Cache by host+code if custom domains; never cache mapping longer than expiry. Estimate 100M redirects/day ≈1,157 avg QPS, 5× peak≈5,787; 95% cache hit gives ~289 origin reads/s peak. Hot celebrity link can still overload single cache shard: local caching with bounded TTL, CDN for immutable/public redirect logic, protect DB misses. Analytics batch counts by event id/time window and define duplicates tolerance.
+
+### Production failures and recovery
+
+| Failure | Response |
+|---|---|
+| Alias collision | DB unique constraint; custom alias return conflict, random retry. |
+| Redis outage | Cap DB fallback, negative cache short TTL, load shed noncritical requests. |
+| Link revoked but cached | Explicit invalidate all tiers, short TTL, authoritative checks for sensitive redirects. |
+| Analytics unavailable | Do not block redirect; bounded event buffer/outbox according to loss tolerance, alert dropped analytics. |
+| Spam/malicious destination | Policy validation/abuse reporting, block and purge revoked aliases; do not fetch arbitrary URL from internal network without SSRF protections. |
+
+### Interview questions and answers
+
+**Q: Why Base62?** Compact URL-safe encoding; not hashing/encryption by itself.
+
+**Q: 301 vs 302?** Permanent may be cached by clients bypassing service; temporary allows mutable routing and analytics.
+
+**Q: How handle hot URL?** Cache nearer clients, single-flight misses, local replicas and origin protection.
+
+### Related concepts and further reading
+
+[Distributed IDs](../08-infrastructure/distributed-id-generator.md) · [Caching](../04-performance/caching.md) · [Consistent hashing](../03-databases/consistent-hashing.md)

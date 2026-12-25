@@ -1,6 +1,59 @@
 # HLD Fundamentals
 
-## Architecture Diagram
+[Module index](README.md) · [Handbook](../../README.md)
+
+## What, why and where
+
+Start with business invariants and service-level objectives rather than technology names. Functional requirements state what happens; non-functional requirements specify latency, throughput, availability, privacy, consistency and cost constraints. Availability is a measurable outcome, not a synonym for fault tolerance. Decide which flows are critical (checkout, send message) and which are best effort (recommendations).
+
+## Internal working and architecture
+
+Translate expected operations per user to request rate, then model reads/writes, request sizes, peak factors, replication and retention. Trace the critical request through edge, state owners and async boundaries; choose where acknowledgements become durable. Verify the design under a failed node or dependency, not only the happy path.
+
+```mermaid
+flowchart TD
+ U[Use cases and invariants] --> S[SLOs and traffic assumptions]
+ S --> E[Capacity estimates]
+ E --> A[API and data model]
+ A --> P[Critical request path]
+ P --> F[Failure and degradation tests]
+ F --> T[Tradeoffs and iteration]
+```
+
+## Algorithms, design choices and worked example
+
+Example: 2M DAU × 20 reads/day = 40M reads/day ≈ 463 average reads/s. With a 5× peak factor, peak ≈ 2,315 reads/s. 5 writes/day gives ≈116 average writes/s and 579 peak writes/s. At 2 KiB per read, peak response payload is ~4.5 MiB/s excluding headers and retransmissions. 10M writes/day × 1 KiB × 365 ≈3.74 TB gross decimal, before indexes, replicas, compression and deletes. Little's law L = λW: 2,000 requests/s with 100 ms average time implies ~200 in flight at steady state; size connections and pools from measured service time, not arbitrary thread counts. 99.9% availability permits about 43.2 minutes per 30-day month; 99.99% about 4.32 minutes. Model API availability across dependencies; independent serial components multiply success probabilities, while common failure domains invalidate independence assumptions.
+
+## Production failures and recovery
+
+| Risk | What to measure and change |
+|---|---|
+| Average hides peaks | Look at per-second distributions and synchronized traffic; load test peak + failure scenario. |
+| p99 worsens before CPU max | Check queueing, dependency latency and pool saturation; reduce concurrency or scale constrained resource. |
+| Storage grows faster than estimate | Measure bytes including indexes/WAL/backups; retention, tiering, compaction, sharding when necessary. |
+| SLA misses despite every service 'up' | Measure user journey completion from outside; use error budgets and correlate traces. |
+
+## Interview questions and answers
+
+**Q: Why estimate capacity first?** It establishes which bottlenecks matter; a single database may be entirely adequate before unnecessary decomposition.
+
+**Q: QPS vs concurrency?** QPS is work per second; concurrency is work in flight. The relationship depends on average residence time.
+
+**Q: Horizontal vs vertical scale?** Vertical improves one node's capacity; horizontal adds nodes and coordination/routing overhead.
+
+**Q: How decide consistency?** Write explicit invariants: accepting stale catalog is acceptable, but overselling stock is not.
+
+## Related concepts and further reading
+
+[Capacity and SLOs](capacity-slos.md) · [Load balancing](../02-traffic/load-balancing.md) · [Consistency](../06-reliability/consistency-models.md)
+
+---
+
+## Additional revision notes and original architecture
+
+The earlier notes below are retained as a companion reference; use the detailed analysis above for operational decisions and the individual chapters for further depth.
+
+### Architecture Diagram
 
 ```mermaid
 flowchart LR
@@ -17,17 +70,17 @@ flowchart LR
 ```
 
 
-## What is HLD?
+### What is HLD?
 
 High-Level Design describes the architecture of a system: major components, responsibilities, data flow, storage, scaling, consistency, and failure handling.
 
 LLD focuses on classes, interfaces, methods, and object relationships. HLD focuses on services, databases, caches, queues, networks, and how they interact.
 
-## Why does it exist?
+### Why does it exist?
 
 A design that works for 100 users can fail at 100 million users. HLD forces us to reason about latency, availability, durability, throughput, storage, failures, and cost.
 
-## Functional vs non-functional requirements
+### Functional vs non-functional requirements
 
 **Functional:** what the system does.
 
@@ -44,7 +97,7 @@ Examples:
 - survive an availability-zone failure
 - durable storage
 
-## Capacity estimation
+### Capacity estimation
 
 Typical chain:
 
@@ -70,7 +123,7 @@ Storage = records/day × bytes/record × retention.
 
 Do not forget indexes, replication, metadata, and backups.
 
-## Core architecture
+### Core architecture
 
 ~~~text
 Client
@@ -101,17 +154,17 @@ Every box needs a reason.
 - Broker: decouples asynchronous work and absorbs bursts.
 - Worker: executes expensive background work.
 
-## Scaling
+### Scaling
 
 **Vertical scaling:** more CPU/RAM on one machine. Simple, but limited.
 
 **Horizontal scaling:** more instances. Requires statelessness or externalized state.
 
-## Replication
+### Replication
 
 Multiple copies improve availability/read throughput but introduce lag and consistency questions.
 
-## Failure thinking
+### Failure thinking
 
 For every dependency ask:
 
@@ -123,7 +176,7 @@ Examples:
 - app instance down → does LB reroute?
 - primary DB down → is failover defined?
 
-## Golden HLD framework
+### Golden HLD framework
 
 1. Requirements
 2. Capacity estimation
@@ -138,7 +191,7 @@ Examples:
 11. Bottlenecks
 12. Trade-offs
 
-## Common mistakes
+### Common mistakes
 
 - drawing technologies before requirements
 - adding Kafka without an asynchronous workload
@@ -147,20 +200,20 @@ Examples:
 - assuming infinite horizontal scaling
 - promising exactly-once without defining the boundary
 
-## Interview point
+### Interview point
 
 A strong answer explains why:
 
 > Redirect traffic is read-heavy, so cache the short-code mapping to reduce database reads; keep the database as the source of truth.
 
-## Quick revision
+### Quick revision
 
 **Requirements → Scale → APIs → Data → Architecture → Flow → Scale → Consistency → Failures → Trade-offs.**
 
 > Every box must solve a problem.
 
 
-## How to think through a system design
+### How to think through a system design
 
 A good design starts from constraints, not technologies. First define what users must be able to do, then estimate traffic and data, then identify the critical path. Only after that should you introduce a cache, queue, replica, shard, or CDN.
 
@@ -172,7 +225,7 @@ For every component ask three questions:
 
 For example, Redis may reduce database load dramatically, but now cache invalidation, Redis availability, hot keys, and stale reads become part of the design.
 
-## Capacity estimation in practice
+### Capacity estimation in practice
 
 Suppose a service has 10 million daily active users and each performs 20 operations per day:
 
@@ -185,7 +238,7 @@ Production traffic is not uniform. If peak traffic is 5× average, design around
 
 Storage estimates should include record size, indexes, replication, backups, and retention. A 1 KB logical record does not mean the system consumes exactly 1 KB on disk.
 
-## Latency and throughput are different
+### Latency and throughput are different
 
 **Latency** is how long one request takes.
 
@@ -195,7 +248,7 @@ A system can have high throughput and poor tail latency if it processes large ba
 
 When discussing latency, P95/P99 are often more useful than averages because users experience the tail.
 
-## Statelessness
+### Statelessness
 
 A stateless application instance does not depend on local memory for durable user state. This makes horizontal scaling straightforward:
 
@@ -209,7 +262,7 @@ A stateless application instance does not depend on local memory for durable use
 
 Sessions, files, jobs, and other state can be stored in databases, caches, object storage, or queues depending on durability requirements.
 
-## Failure-first design
+### Failure-first design
 
 After drawing a healthy architecture, deliberately break each dependency.
 
@@ -221,7 +274,7 @@ After drawing a healthy architecture, deliberately break each dependency.
 
 This turns a diagram into an actual production design.
 
-## Interview habit
+### Interview habit
 
 Do not say “use Kafka for scalability” without specifying what is asynchronous.
 
