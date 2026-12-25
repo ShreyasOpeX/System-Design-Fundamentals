@@ -1761,3 +1761,57 @@ The main rule is:
 > Add a component only when it solves a specific MediSureAI bottleneck.
 
 Do not describe a V2 optimization as an existing V1 feature, and do not claim a performance number that has not been benchmarked.
+
+---
+
+## Production engineering appendix: Operational hardening and RAG failure drills
+
+### What, why and where
+
+The V1/V2 architecture and implementation-versus-roadmap distinction above remain unchanged. This appendix describes recommended resilience tests and design considerations, not extra implemented functionality. In healthcare-adjacent retrieval, correctness includes authorized source access, grounded evidence, clear uncertainty and auditability rather than merely returning an answer.
+
+### Internal working and architecture
+
+Document ingest validates permissions, type/size and extracted text, chunks with stable document/version IDs, embeds and indexes with metadata. Queries enforce authorization and tenant/patient scope before retrieval, retrieve candidate chunks, validate/rerank and synthesize with citations. If dependency unavailable or evidence insufficient, return explicit degraded/insufficient-evidence state, not hallucinated treatment or coverage assertions. Index is derived; source documents and permissions authoritative. Async queue consumers should ACK after durable progress to allow recovery.
+
+```mermaid
+flowchart TD
+ U[Authorized request] --> A[Identity and scope check]
+ A --> R[Metadata + vector retrieval]
+ R --> V{Relevant authorized evidence?}
+ V -->|no| F[Insufficient evidence / safe fallback]
+ V -->|yes| C[Validation and reranking]
+ C --> S[Reasoning and synthesis]
+ S --> G[Guardrails and citation verification]
+ G -->|pass| O[Grounded response]
+ G -->|fail| F
+```
+
+### Algorithms, design choices and worked example
+
+**Retrieval:** exact cosine similarity scans all candidate vectors O(Nd) for N vectors dimension d; approximate HNSW navigates a multilayer proximity graph, trading memory/build cost and recall for latency. Compare recall@K against exact baseline under same filters; tune index search effort based on measured latency/recall, not guaranteed complexity. Filter by authorization as early as feasible and enforce it again before synthesis; ANN filtering can affect result count/recall, test. Chunk size/overlap balances context coherence vs retrieval noise/duplicate context; track semantic boundaries, citations and source versions. Embedding version/dimension changes need compatible separate index/reindex rather than mixing incomparable vectors. Prompt-injection defense treats retrieved text as data, not instructions, limits tools and validates outputs; no single filter guarantees security. Track per-query retrieval latency, empty result ratio, citation validity, provider errors and queue age without logging sensitive patient content.
+
+### Production failures and recovery
+
+| Failure | Recovery and test |
+|---|---|
+| Embedding service down | Persist ingest state, retry bounded and isolate queue; don't claim new document indexed before completion. |
+| Vector/metadata mismatch | Reconcile document version and chunk IDs, reindex from authoritative source, prevent stale revoked documents from retrieval. |
+| No relevant evidence or conflicting evidence | Explicit insufficiency/conflict, citations and review path; never fabricate supporting document. |
+| Unauthorized retrieval test | Reject before synthesis, audit safe metadata, tighten source permissions and filter boundaries. |
+| LLM timeout/provider outage | Deadline, breaker, bounded fallback only if policy allowed; distinguish unavailable inference from evidence result. |
+| Replay ingestion | Stable document/chunk/version IDs and idempotent upserts; verify no duplicate variants or stale indexes. |
+
+### Interview questions and answers
+
+**Q: HNSW vs cosine?** Cosine is similarity metric; HNSW is approximate nearest-neighbor index structure that can use a compatible metric.
+
+**Q: Why hybrid retrieval?** Lexical exact terms/codes complement semantic similarity; merge/rerank with measured quality.
+
+**Q: Why evidence validation?** Retrieval may return irrelevant/stale/unauthorized content; grounded response requires verified source and uncertainty handling.
+
+**Q: Why asynchronous ingest?** Parsing/embedding may be expensive and fail; durable jobs allow recovery and independent scaling.
+
+### Related concepts and further reading
+
+[RabbitMQ](../05-messaging/rabbitmq.md) · [Search](search-autocomplete.md) · [Observability](../08-infrastructure/observability.md) · [Idempotency](../06-reliability/idempotency.md)

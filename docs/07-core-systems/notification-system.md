@@ -94,3 +94,58 @@ OTP and security alerts should not wait behind millions of promotional emails. P
 ## Interview takeaway
 
 > Design notifications as an independent asynchronous subsystem with retries, provider isolation, idempotency, priority, and observability.
+
+---
+
+## Production engineering appendix: Channel routing, delivery guarantees and recovery
+
+### What, why and where
+
+Notification service accepts durable intent for email/SMS/push/in-app without coupling originating business operation to provider latency. Distinguish accepted, enqueued, provider accepted (SENT), delivered when confirmed, failed and suppressed. A success from provider API is not proof of end-user receipt. Preferences, opt-outs, priority and privacy must be enforced at send time.
+
+### Internal working and architecture
+
+Origin uses outbox for domain event; notification service deduplicates event and resolves recipients/preferences/template versions. Creates notification records and channel-specific jobs. Each worker claims job, honors provider rate/concurrency, sends with stable provider reference, updates state, ACKs. Provider webhook validates authenticity and idempotently records delivery status. Optional provider failover must reconcile ambiguous outcome first.
+
+```mermaid
+sequenceDiagram
+ participant O as Order service
+ participant Q as Event broker
+ participant N as Notification service
+ participant W as Channel worker
+ participant P as Provider
+ O->>Q: OrderConfirmed via outbox
+ Q->>N: Deliver event
+ N->>N: Dedupe + create channel jobs
+ N->>W: Deliver job
+ W->>P: Send stable attempt reference
+ P-->>W: Accepted
+ W->>N: Mark SENT then ack
+ P-->>N: Verified delivery callback
+```
+
+### Algorithms, design choices and worked example
+
+Use unique (event_id, recipient, channel, notification_type) for dedupe. Priority queues or reserved workers prevent bulk marketing from starving OTP/order confirmations. Token bucket per provider/account plus concurrency limit; retry only transient failures with jitter; invalid destination is terminal. Example 1M notifications/min campaign =16.7k/s; provider quota 2k/s means queued jobs require ~500s if no other traffic, not instant delivery; enforce expiry for OTPs and campaign deadlines. Templates must have locale fallback, version pinned for audit, escaping to avoid injection. Webhook out-of-order statuses use allowed monotonic transitions and provider event time/reference.
+
+### Production failures and recovery
+
+| Failure | Response |
+|---|---|
+| Send timeout | Unknown provider outcome; query by stable reference/idempotency if available, otherwise document duplicate tradeoff. |
+| Provider outage | Circuit breaker, independent channel workers, delayed retries, approved secondary provider after reconciliation. |
+| Invalid address / unsubscribed | Suppress terminally, no infinite retry. |
+| Queue lag exceeds OTP expiry | Drop expired jobs, alert critical latency, separate priority capacity. |
+| Duplicate webhook | Verify signature, dedupe provider event ID, update state conditionally. |
+
+### Interview questions and answers
+
+**Q: Why asynchronous?** Provider failure should not undo successful order; durable intent still persisted.
+
+**Q: SENT vs DELIVERED?** Provider accepted vs provider/device confirms delivery where available.
+
+**Q: Exactly once notification?** Depends on provider idempotency and reconciliation; local dedupe alone cannot control external effect.
+
+### Related concepts and further reading
+
+[RabbitMQ](../05-messaging/rabbitmq.md) · [Retry and DLQ](../05-messaging/retry-dlq.md) · [Outbox](../06-reliability/transactional-outbox.md)

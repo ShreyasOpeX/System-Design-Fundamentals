@@ -100,3 +100,54 @@ A background garbage collector should identify and clean orphaned data according
 ## Interview takeaway
 
 > The file service owns metadata, authorization, upload sessions, and lifecycle state. Object storage owns the bytes.
+
+---
+
+## Production engineering appendix: Large file lifecycle and failure recovery
+
+### What, why and where
+
+File storage separates metadata and authorization from byte transfer. Direct object upload avoids proxying large files through JVM heap/network, supports parallel resumable transfers and isolates bandwidth. Never expose broad bucket credentials; user sees only authorized scope and short lifetime.
+
+### Internal working and architecture
+
+Create upload session with owner, expected size/checksum/type and object key. Return signed part URLs or provider upload instructions. Client uploads numbered parts, records success receipts, retries failed part. Complete via authenticated API or secure provider workflow; validate actual object and ownership, scan if required, mark READY after success. Downloads use authorized signed GET/CDN and range support. Async metadata processing should be idempotent.
+
+```mermaid
+stateDiagram-v2
+ [*] --> INITIATED
+ INITIATED --> UPLOADING
+ UPLOADING --> VERIFYING: completion requested
+ VERIFYING --> SCANNING: checks pass
+ SCANNING --> READY: safe content
+ SCANNING --> QUARANTINED: policy or malware failure
+ UPLOADING --> EXPIRED: deadline
+ VERIFYING --> FAILED: invalid object
+ READY --> DELETED: authorized removal
+```
+
+### Algorithms, design choices and worked example
+
+2 GiB at 32 MiB parts →64 parts; choose part size/count within provider limits, parallelize bounded number by network throughput/memory. A retry only resends unsuccessful part, not entire file. Preserve upload ID and part list in durable session or provider list-parts API. Checksum verify explicit provider-supported algorithm; multipart ETag not always MD5. For video-on-demand, transcoder asynchronously writes segments and manifest; manifest becomes available only once required segments are durable. Live streaming generates small ordered segments and evolving manifest; multipart upload itself is not the live streaming protocol. CDN cache immutable segments, apply shorter manifest TTL. Deletion order: revoke authorization, mark tombstone, asynchronously delete object/version as retention permits; reconciler handles mismatch.
+
+### Production failures and recovery
+
+| Failure | Response |
+|---|---|
+| Client disconnects | Resume by upload ID and part list; abort stale sessions with lifecycle cleanup. |
+| Complete response lost | Query object/upload status and session, idempotently return existing result. |
+| Malware scan backlog | Keep private/QUARANTINED, bound worker pool, alert pending age; never make unscanned file public. |
+| Object stored, DB update crashes | Reconciliation checks durable session/object, verifies metadata then completes or cleans orphan. |
+| Download partial | Range-resume with version/ETag condition where supported to avoid mixing versions. |
+
+### Interview questions and answers
+
+**Q: Why signed upload?** Direct transfer with limited authority, keeps app on metadata path.
+
+**Q: Multipart vs streaming?** Multipart assembles parts into one object; streaming delivers incremental media/bytes to consumer through suitable protocol.
+
+**Q: Why background scanning?** Avoid blocking uploads while ensuring unauthorized or unsafe content never becomes READY.
+
+### Related concepts and further reading
+
+[Object storage](../08-infrastructure/object-storage.md) · [CDN](../08-infrastructure/cdn.md) · [Scheduler](../08-infrastructure/scheduler-task-queue.md)

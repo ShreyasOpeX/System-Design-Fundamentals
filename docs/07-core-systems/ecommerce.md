@@ -1758,3 +1758,67 @@ It is explaining **why different parts use different guarantees**:
 - [ ] Consistency model
 - [ ] Exactly-once reality
 - [ ] Failure scenarios
+
+---
+
+## Production engineering appendix: Operational drills and interview deep dives
+
+### What, why and where
+
+The preceding 60 sections and exact architecture are retained. In practice the authoritative boundaries matter more than component count: catalog/search can be stale, checkout revalidates price and availability, inventory is authoritative for reservations, order state records workflow, and payment provider outcome must be reconciled rather than inferred from network errors. Notifications and analytics are independent asynchronous effects.
+
+### Internal working and architecture
+
+At checkout, validate current price/version and cart ownership, claim durable idempotency key, create pending order, reserve inventory conditionally, authorize payment with stable provider reference and reconcile unknown results, confirm only when business invariants hold. Insert domain event in outbox in same local commit, publish with stable event ID, consume using durable dedupe. The diagram below is a failure-path drill, not a replacement for the architecture above.
+
+```mermaid
+sequenceDiagram
+ participant C as Client
+ participant O as Order service
+ participant I as Inventory service
+ participant P as Payment provider
+ C->>O: Checkout with stable key
+ O->>I: Reserve order units
+ I-->>O: Reserved with expiry
+ O->>P: Authorize stable payment key
+ Note over O,P: Response times out; outcome unknown
+ O->>O: Persist PAYMENT_PENDING
+ O->>P: Reconcile via provider reference
+ alt Authorized and reservation valid
+ O->>I: Confirm reservation
+ O->>O: Confirm order + outbox commit
+ else Declined or reservation invalid
+ O->>I: Release if still reserved
+ O->>P: Void/refund only if needed
+ O->>O: Record compensation outcome
+ end
+```
+
+### Algorithms, design choices and worked example
+
+**Inventory contention:** conditional UPDATE inventory SET available=available-n WHERE sku=? AND available>=n; affected rows determines accepted reservation, with reservation row in same transaction. For 100 buyers and stock 8, at most 8 one-unit reservations succeed assuming atomic invariant and no replenishment; remaining receive insufficient inventory. **Reservation expiry:** state RESERVED→CONFIRMED or EXPIRED by compare-and-set; release stock exactly once in same transaction. **Flash sale:** queue/admission tokens protect hot SKU DB, but admitted token does not guarantee inventory; authoritative reservation still required. **Payment:** store provider payment/refund IDs and state; duplicate webhook verified via signature/event ID, do not trust amounts from untrusted client. **Read models:** search and cached product price may lag; checkout stores price snapshot and verifies current offer. **Testing:** simulate concurrent reservation+expiry, lost provider response, outbox replay and crash at each transition, assert stock conservation, no duplicate payment and terminal order consistency.
+
+### Production failures and recovery
+
+| Trigger | Production drill and expected invariant |
+|---|---|
+| Redis loss | Bypass within bounded DB budget, degrade browse and cache warm; inventory correctness unchanged. |
+| Kafka unavailable | Outbox age grows; checkout local state durable, async notifications delayed; monitor disk, throttle if backlog exceeds safe budget. |
+| Payment succeeds then order replica dies | Recover durable saga, reconcile provider by ID; no duplicate charge. |
+| Expiry races payment callback | Conditional reservation transition ensures stock released once; if payment succeeded but no valid stock, compensate and audit. |
+| Stale search price checkout | Revalidate and return updated price/confirmation requirement; no client price trust. |
+| Flash-sale hot key | Per-SKU admission/queue, bounded wait, atomic stock reservation; reject excess rather than oversell. |
+
+### Interview questions and answers
+
+**Q: Why saga vs 2PC?** External payment provider doesn't generally join DB prepare protocol; use durable workflow plus compensation.
+
+**Q: How guarantee no oversell?** Atomic predicate/transaction at inventory owner, not cache lock alone.
+
+**Q: Why outbox if Kafka reliable?** Broker durability does not make DB commit and publish atomic.
+
+**Q: How test unknown payment?** Inject timeout after provider accepted, restart order worker, then assert reconciliation finds one provider transaction and one order state.
+
+### Related concepts and further reading
+
+[Transactions](../03-databases/transactions-isolation.md) · [Saga](../06-reliability/saga.md) · [Idempotency](../06-reliability/idempotency.md) · [Outbox](../06-reliability/transactional-outbox.md)

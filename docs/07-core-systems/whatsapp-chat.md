@@ -189,3 +189,62 @@ If a delivery worker crashes after sending a message, Kafka may redeliver it. Me
 ## Interview takeaway
 
 > The durable message path and the real-time connection path are separate. WebSockets are not the source of truth.
+
+---
+
+## Production engineering appendix: Chat delivery, ordering and reconnect operations
+
+### What, why and where
+
+Chat system supports real-time online push with durable message history and offline recovery. Design distinguishes acceptance by server, delivery to device and read receipt. WebSocket is transport, not durable queue or database. Strong ordering across all chats is unnecessary; per-conversation ordering and duplicate suppression matter.
+
+### Internal working and architecture
+
+Client keeps authenticated socket to gateway; connection registry maps user/device to gateway and epoch/TTL. Send message with client-generated stable ID; message service allocates conversation sequence and persists durable record + event/outbox before confirming accepted. Event consumers route to online device(s); offline users fetch history by cursor on reconnect. Message ACKs and read positions persisted where required. End-to-end encryption, if implemented, requires device key management and authenticated ciphertext; server delivery metadata remains separate.
+
+```mermaid
+sequenceDiagram
+ participant S as Sender device
+ participant G as Socket gateway
+ participant M as Message service
+ participant D as Message DB
+ participant R as Recipient gateway
+ participant U as Recipient device
+ S->>G: Send client message ID
+ G->>M: Persist request
+ M->>D: Store ordered message + outbox
+ D-->>M: Commit
+ M-->>S: Accepted with sequence
+ M-->>R: Durable event via routing pipeline
+ R-->>U: Push if connected
+ U-->>R: Delivery ACK
+```
+
+### Algorithms, design choices and worked example
+
+Order per conversation using partition/authoritative sequence service or DB counter with atomic append; assign sequence only under defined invariant, gaps may occur and should be recoverable. Dedupe unique(conversation, sender/device, client_message_id); compare payload if reused. Fan-out-on-write for small groups (per recipient pointers/receipts), fan-out-on-read for very large groups with shared message log and member cursors; choose hybrid based on group size. Example 10k msgs/s × 1 KiB ≈10 MiB/s payload before replication/metadata; group broadcast to 100 recipients amplifies delivery operations up to 100×. Presence and typing ephemeral TTL signals; don't require durable delivery of typing. Reconnect with exponential jitter, cursor(last delivered seq) and bounded page size, merge duplicates.
+
+### Production failures and recovery
+
+| Failure | Response |
+|---|---|
+| Gateway crash | Client reconnects via LB, registry lease expires/epoch updated; resume from durable cursor. |
+| Message event duplicated | Dedupe by message ID/device sequence, idempotent receipts. |
+| Event out of order | Buffer bounded gaps or fetch history by sequence; don't assume socket arrival globally ordered. |
+| Recipient offline | Persist history and sync later; push notification hints, not message source of truth. |
+| Redis presence down | Degrade presence/typing, avoid losing accepted message, fallback durable inbox sync. |
+| Large group fan-out overwhelm | Shared log/cursor, async bounded batching, rate limits and partition-aware consumers. |
+
+### Interview questions and answers
+
+**Q: Why WebSocket plus Kafka?** Socket handles live duplex transport; durable event log decouples routing/workers and replay.
+
+**Q: ACK lost?** Client retries same message ID; stored result prevents duplicate logical message.
+
+**Q: Can Redis be sole chat history?** Not as disposable cache; use durable source appropriate for retention and recovery.
+
+**Q: How handle multi-device?** Track device-specific delivery/read or user-level semantics explicitly; sync durable history.
+
+### Related concepts and further reading
+
+[Kafka](../05-messaging/kafka.md) · [Redis](../04-performance/redis.md) · [Idempotency](../06-reliability/idempotency.md)

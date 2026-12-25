@@ -802,3 +802,55 @@ Audit boundary       -> durable history
 ~~~
 
 This separation makes the system easier to reason about, scale, test, audit, and evolve.
+
+---
+
+## Production engineering appendix: Operational correctness and fault-injection exercises
+
+### What, why and where
+
+TradeSentry's existing architecture, service boundaries and StateGraph workflow above are preserved. This appendix is a hardening exercise, not a claim of additional implemented features. A key goal is to preserve auditability and avoid lost/duplicate case effects in Core Service → Kafka → Agent Service → gRPC enrichment/case-data flow.
+
+### Internal working and architecture
+
+Kafka consumer should process stable transaction/case event IDs, persist durable processing state and audit trail, call gRPC enrichment with bounded deadline, and commit offset only after defined durable success or verified quarantine. A model/agent decision is advisory according to explicit policy; unavailable enrichment, timeout or insufficient evidence must not silently imply CLEAR. If publishing a downstream decision and writing DB state are both required, transactional outbox is a recommended production upgrade. Diagram focuses on recovery semantics, retaining prior high-level design.
+
+```mermaid
+flowchart TD
+ K[(Input Kafka event)] --> C[Consumer dedupe and case state]
+ C --> A[Agent workflow and evidence]
+ A --> G[gRPC case-data enrichment]
+ G --> A
+ A --> R{Decision evidence sufficient?}
+ R -->|yes| S[Persist decision + audit]
+ R -->|no or dependency failed| H[Pending / review / controlled retry]
+ S --> O[Recommended durable outbox]
+ O --> E[(Decision event)]
+ S --> ACK[Commit input offset after durable policy]
+```
+
+### Algorithms, design choices and worked example
+
+Partition by stable account/case key only when ordering requirements justify it; monitor hot accounts and per-partition lag. gRPC deadlines propagate remaining budget; classify UNAVAILABLE/transient failures separately from INVALID_ARGUMENT or authorization errors, and retry only safe enrichment calls within budget. For a durable case transition use unique event ID and expected version, keep original input/evidence/model configuration references and decision/rationale in audit. Example 1,000 events/s ingress with 800/s processing grows backlog by 200/s =720k/hour; scale up to partition/coordinator and dependency capacity, throttle intake and expose lag age. For borderline risk decisions use explicit escalation based on documented policy, not invented confidence precision. Test redelivery after database commit but before offset commit, gRPC partial streaming failure, model unavailable, and malformed transaction record.
+
+### Production failures and recovery
+
+| Failure | Recovery and test |
+|---|---|
+| Kafka replay after effect | Same event ID dedupe in durable transaction; assert one case decision/version update. |
+| gRPC enrichment timed out | Bound deadline, record incomplete evidence, retry or human-review path per policy; no blind CLEAR. |
+| Case data service unavailable | Circuit breaker and bounded consumer concurrency, alert lag and dependency error. |
+| Agent crash at decision publication | Recommended outbox persists intent and relay handles retry; check audit state and downstream dedupe. |
+| Poison message | DLT after classification and confirmed publish, record source offset/ID, controlled replay. |
+
+### Interview questions and answers
+
+**Q: Why gRPC here?** Typed service contract, unary/streaming and deadlines fit internal case retrieval; Kafka fits asynchronous event processing.
+
+**Q: How prevent duplicate investigation?** Unique durable event/case operation plus resumable state, not just Kafka producer idempotence.
+
+**Q: What happens if model fails?** Treat as insufficient/failed investigation with explicit review/retry policy, not automatic safe classification.
+
+### Related concepts and further reading
+
+[Kafka](../05-messaging/kafka.md) · [DLQ](../05-messaging/retry-dlq.md) · [Circuit breaker](../06-reliability/circuit-breaker.md) · [Outbox](../06-reliability/transactional-outbox.md)
