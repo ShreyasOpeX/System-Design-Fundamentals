@@ -1,5 +1,47 @@
 # E-Commerce System — Complete HLD
 
+[Module index](README.md) · [Handbook](../../README.md)
+
+## Start here — problem, contracts, data and scale
+
+### 1. Read the system as two paths
+
+- Browse/search/display cart: high-volume, latency-sensitive reads where controlled staleness may be acceptable.
+- Checkout/order/payment/inventory: transactional correctness first; asynchronous notifications and fulfillment follow durable order events.
+- The existing 60-point design and original high-level architecture below remain the authoritative design notes.
+
+### 2. Illustrative API contracts (not implementation claims)
+
+| Interface | Input | Result |
+|---|---|---|
+| GET /products/{id} | product identifier | catalog details, price/version |
+| GET /search?q=... | query and filters | ranked derived catalog results |
+| PUT /cart/items/{sku} | desired quantity | updated user cart |
+| POST /checkout | cart, address, Idempotency-Key | orderId and current checkout/payment state; conflict if price/stock changes |
+| GET /orders/{id} | authorized orderId | order and payment state |
+| POST /payments/webhooks | authenticated provider event | durable idempotent processing |
+| POST /orders/{id}/cancel | authorized request, idempotency key | cancellation/compensation status |
+
+### 3. Data model preview
+
+- Catalog: Product(product_id, name, version), SKU(sku_id, product_id, price, currency).
+- Inventory: Inventory(sku_id, available, version), Reservation(reservation_id, order_id, sku_id, quantity, expiry, state).
+- Order: Order(order_id, user_id, status, total, version), OrderItem(order_id, sku_id, quantity, price_snapshot).
+- Payment: PaymentAttempt(attempt_id, order_id, provider_reference, state, idempotency_key); Outbox stores pending events within local commits.
+- These are conceptual records for orientation; later sections supply the detailed model. Tables owned by separate services are not assumed to share a transaction.
+
+### 4. Storage estimate extension
+
+- Existing example: 5M orders/day. Assuming 2 KB logical bytes per order including line items, ~10 GB/day or ~3.65 TB for 365 days, before indexes, events, replicas, payments and backups.
+- 10M product records × assumed 2 KB = ~20 GB logical metadata; images/media separate.
+- These assumptions are for sizing practice, not measured results. Read/write traffic and exact architecture remain as documented below.
+
+---
+
+## Original design and detailed working
+
+The earlier architecture and design notes follow. Read the core flow before moving to the production engineering appendix.
+
 > A production-oriented high-level design for an Amazon/Flipkart-style e-commerce platform. This document consolidates the complete e-commerce system-design discussion into one revision-ready reference.
 
 ---
@@ -75,15 +117,18 @@ Send order, payment, shipment, delivery, cancellation, and refund notifications 
 
 ### Availability
 
-Browsing, catalog, search, cart, and order-history paths should remain highly available. For checkout, correctness takes precedence over accepting an operation that could corrupt inventory or payment state.
+- Browsing, catalog, search, cart, and order-history paths should remain highly available.
+- For checkout, correctness takes precedence over accepting an operation that could corrupt inventory or payment state.
 
 ### Low Latency
 
-Browsing should be fast because users may generate many reads before purchasing. CDN, caching, search indexes, connection pooling, and horizontal scaling help.
+- Browsing should be fast because users may generate many reads before purchasing.
+- CDN, caching, search indexes, connection pooling, and horizontal scaling help.
 
 ### Scalability
 
-Catalog traffic is much larger than order-write traffic. Search, checkout, payments, and notifications also have different scaling characteristics.
+- Catalog traffic is much larger than order-write traffic.
+- Search, checkout, payments, and notifications also have different scaling characteristics.
 
 ### Fault Tolerance
 
@@ -297,7 +342,8 @@ A useful decomposition is:
 - Fulfillment Service → shipping/fulfillment;
 - Analytics Service → derived analytical data.
 
-Do not create a microservice for every table. Boundaries should follow ownership, consistency, scaling, failure isolation, and domain responsibility.
+- Do not create a microservice for every table.
+- Boundaries should follow ownership, consistency, scaling, failure isolation, and domain responsibility.
 
 ---
 
@@ -707,7 +753,8 @@ If the system charges the customer first and discovers that inventory is unavail
 
 Reservation reduces this risk.
 
-However, reservation and payment are still separate distributed operations. They cannot generally be wrapped in one global ACID transaction across an external payment provider.
+- However, reservation and payment are still separate distributed operations.
+- They cannot generally be wrapped in one global ACID transaction across an external payment provider.
 
 Therefore compensation is required.
 
@@ -1761,15 +1808,19 @@ It is explaining **why different parts use different guarantees**:
 
 ---
 
-## Production engineering appendix: Operational drills and interview deep dives
+## Part 2 — Advanced production engineering appendix: Operational drills and interview deep dives
 
 ### What, why and where
 
-The preceding 60 sections and exact architecture are retained. In practice the authoritative boundaries matter more than component count: catalog/search can be stale, checkout revalidates price and availability, inventory is authoritative for reservations, order state records workflow, and payment provider outcome must be reconciled rather than inferred from network errors. Notifications and analytics are independent asynchronous effects.
+- The preceding 60 sections and exact architecture are retained.
+- In practice the authoritative boundaries matter more than component count: catalog/search can be stale, checkout revalidates price and availability, inventory is authoritative for reservations, order state records workflow, and payment provider outcome must be reconciled rather than inferred from network errors.
+- Notifications and analytics are independent asynchronous effects.
 
 ### Internal working and architecture
 
-At checkout, validate current price/version and cart ownership, claim durable idempotency key, create pending order, reserve inventory conditionally, authorize payment with stable provider reference and reconcile unknown results, confirm only when business invariants hold. Insert domain event in outbox in same local commit, publish with stable event ID, consume using durable dedupe. The diagram below is a failure-path drill, not a replacement for the architecture above.
+- At checkout, validate current price/version and cart ownership, claim durable idempotency key, create pending order, reserve inventory conditionally, authorize payment with stable provider reference and reconcile unknown results, confirm only when business invariants hold.
+- Insert domain event in outbox in same local commit, publish with stable event ID, consume using durable dedupe.
+- The diagram below is a failure-path drill, not a replacement for the architecture above.
 
 ```mermaid
 sequenceDiagram

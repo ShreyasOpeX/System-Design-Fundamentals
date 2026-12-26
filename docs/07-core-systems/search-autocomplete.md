@@ -1,5 +1,43 @@
 # Search Engine + Autocomplete — HLD
 
+[Module index](README.md) · [Handbook](../../README.md)
+
+## Start here — problem, contracts, data and scale
+
+### 1. Requirements and boundaries
+
+- Search products/documents by query, filters and ranking; paginate stable results.
+- Suggest completions by prefix and optionally locale/context; index updates asynchronously.
+- The search projection is not the source of truth for price, inventory or permissions.
+
+### 2. API and event contracts (illustrative)
+
+| Interface | Input | Result |
+|---|---|---|
+| GET /search?q=phone&limit=20 | query, filters, cursor | ranked items, nextCursor and freshness metadata |
+| GET /autocomplete?prefix=pho | prefix, locale, limit | ranked matching suggestions |
+| ProductUpdated event | eventId, productId, version, searchable fields | update derived document if newer |
+| ProductDeleted event | eventId, productId, version | tombstone/delete projection without stale resurrection |
+
+### 3. Logical data model
+
+- Product(product_id PK, name, description, category, price, version, updated_at) in source DB (illustrative).
+- SearchDocument(doc_id=product_id, tokenized_text, filter_fields, source_version) in derived index; inverted postings map terms to document IDs.
+- Suggestion(prefix or term, suggestion, locale, popularity_score, updated_at) stored/compiled as a prefix index or other suitable structure.
+- Search and autocomplete indexes may rebuild independently from source snapshots and updated events.
+
+### 4. Capacity example
+
+- 5M users × 10 search or suggestion calls/day = 50M/day, ~579/s average; 5× peak ~2,894/s.
+- 10M documents × 2 KB logical searchable fields = ~20 GB raw input; actual index footprint includes postings, replicas and metadata.
+- Autocomplete can generate requests per typed character, so debounce, cache hot prefixes, and budget request rate separately.
+
+---
+
+## Original design and detailed working
+
+The earlier architecture and design notes follow. Read the core flow before moving to the production engineering appendix.
+
 ## Architecture Diagram
 
 ```mermaid
@@ -17,7 +55,9 @@ flowchart LR
 
 
 ## Two related problems
-Autocomplete asks what query the user might mean. Search asks which documents are relevant. They need different data structures and latency strategies.
+- Autocomplete asks what query the user might mean.
+- Search asks which documents are relevant.
+- They need different data structures and latency strategies.
 
 ## Source of truth vs index
 The primary DB is the source of truth. The search index is a derived structure optimized for retrieval.
@@ -32,10 +72,14 @@ Source DB → event → Kafka → indexing workers → tokenization/analysis →
 Common stages include tokenization, case normalization, punctuation handling, stop-word strategy, stemming/lemmatization where appropriate, and synonyms.
 
 ## Ranking
-Search commonly performs query → candidate retrieval → ranking → top K. Classical signals include TF, IDF, BM25, and document length. Modern ranking may also use freshness, popularity, business signals, personalization, or ML.
+- Search commonly performs query → candidate retrieval → ranking → top K.
+- Classical signals include TF, IDF, BM25, and document length.
+- Modern ranking may also use freshness, popularity, business signals, personalization, or ML.
 
 ## Sharding
-A large index is divided into shards. A coordinator scatters the query, each shard returns candidates, and the coordinator merges top results. This introduces network and tail-latency costs.
+- A large index is divided into shards.
+- A coordinator scatters the query, each shard returns candidates, and the coordinator merges top results.
+- This introduces network and tail-latency costs.
 
 ## Replication
 Replicas provide availability and can scale reads.
@@ -44,7 +88,8 @@ Replicas provide availability and can scale reads.
 DB → Kafka → Indexer → Search Index is often eventually consistent. Define acceptable indexing lag.
 
 ## Autocomplete
-A Trie-like prefix index can provide fast prefix lookup. Store or compute top-K suggestions using popularity, recency, language, location, or personalization.
+- A Trie-like prefix index can provide fast prefix lookup.
+- Store or compute top-K suggestions using popularity, recency, language, location, or personalization.
 
 ## Hot queries
 Popular searches can be cached in Redis or local memory.
@@ -56,7 +101,8 @@ Deep offsets can become expensive. Cursor/search-after pagination is generally b
 Search can return aggregations such as brand, price range, rating, or category counts.
 
 ## Spell correction and synonyms
-Use dictionaries, edit distance, query statistics, or learned systems. Control synonym expansion because it can increase candidate counts and query cost.
+- Use dictionaries, edit distance, query statistics, or learned systems.
+- Control synonym expansion because it can increase candidate counts and query cost.
 
 ## Rebuilding
 When analyzers change or indexes become invalid: source data → build new index → validate → switch alias.
@@ -71,7 +117,8 @@ SOURCE OF TRUTH → EVENTS → INDEXING → DERIVED INDEX → FAST QUERY.
 
 Scanning every document for every query is too expensive.
 
-An inverted index changes the lookup model from document-to-terms into term-to-documents. A query can therefore start from matching terms instead of scanning every document.
+- An inverted index changes the lookup model from document-to-terms into term-to-documents.
+- A query can therefore start from matching terms instead of scanning every document.
 
 ## Indexing is a derived-data pipeline
 
@@ -95,13 +142,15 @@ This is why shard sizing, replica selection, timeouts, query limits, and top-K r
 
 ## Autocomplete is different
 
-Autocomplete has a very small input and a strict latency budget. A prefix structure can directly map a prefix to top suggestions.
+- Autocomplete has a very small input and a strict latency budget.
+- A prefix structure can directly map a prefix to top suggestions.
 
 It should not necessarily execute the full search ranking pipeline for every keystroke.
 
 ## Search consistency
 
-A product may appear in the primary DB before it appears in the search index. Define acceptable indexing lag instead of pretending the derived index is immediately consistent.
+- A product may appear in the primary DB before it appears in the search index.
+- Define acceptable indexing lag instead of pretending the derived index is immediately consistent.
 
 ## Interview takeaway
 
@@ -109,15 +158,20 @@ A product may appear in the primary DB before it appears in the search index. De
 
 ---
 
-## Production engineering appendix: Search, ranking, and index recovery
+## Part 2 — Advanced production engineering appendix: Search, ranking, and index recovery
 
 ### What, why and where
 
-Search returns ranked matching documents; autocomplete suggests completions from prefixes and context. Both are derived views, not authoritative product/inventory state. Use inverted indexes for text search, prefix data structures for suggestions and source DB for final checkout validation.
+- Search returns ranked matching documents; autocomplete suggests completions from prefixes and context.
+- Both are derived views, not authoritative product/inventory state.
+- Use inverted indexes for text search, prefix data structures for suggestions and source DB for final checkout validation.
 
 ### Internal working and architecture
 
-Source database emits committed updates via CDC/outbox. Indexer normalizes/tokenizes text, writes document with version to index shard; refresh makes changes searchable. Query coordinator parses query, fans out to relevant shards, each computes local candidates; merge global top K with stable tie-break, optionally rerank. Autocomplete may use trie/FST plus top suggestions per prefix, popularity and locale/context scores.
+- Source database emits committed updates via CDC/outbox.
+- Indexer normalizes/tokenizes text, writes document with version to index shard; refresh makes changes searchable.
+- Query coordinator parses query, fans out to relevant shards, each computes local candidates; merge global top K with stable tie-break, optionally rerank.
+- Autocomplete may use trie/FST plus top suggestions per prefix, popularity and locale/context scores.
 
 ```mermaid
 flowchart LR
@@ -135,7 +189,11 @@ flowchart LR
 
 ### Algorithms, design choices and worked example
 
-Inverted index maps term→posting list (document IDs and optional positions/frequencies); intersect sorted postings in O(m+n) for two lists, use skip/optimized structures in engines. BM25-like scoring balances term frequency saturation, rarity and document length; actual implementation varies. Prefix trie insert/search O(prefix length) to locate node plus output cost; storing precomputed top-K reduces per-query traversal but adds memory/update complexity. Query each shard top K then k-way merge using max heap; deep offset requires large candidate sets, use search_after with stable sort and point-in-time where supported. Reindex: build new index from snapshot, replay updates to catch up, validate counts/search relevance, atomically switch alias, keep old for rollback.
+- Inverted index maps term→posting list (document IDs and optional positions/frequencies); intersect sorted postings in O(m+n) for two lists, use skip/optimized structures in engines.
+- BM25-like scoring balances term frequency saturation, rarity and document length; actual implementation varies.
+- Prefix trie insert/search O(prefix length) to locate node plus output cost; storing precomputed top-K reduces per-query traversal but adds memory/update complexity.
+- Query each shard top K then k-way merge using max heap; deep offset requires large candidate sets, use search_after with stable sort and point-in-time where supported.
+- Reindex: build new index from snapshot, replay updates to catch up, validate counts/search relevance, atomically switch alias, keep old for rollback.
 
 ### Production failures and recovery
 

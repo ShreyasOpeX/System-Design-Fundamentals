@@ -2,59 +2,18 @@
 
 [Module index](README.md) · [Handbook](../../README.md)
 
-## What, why and where
+## Part 1 — Foundations
 
-Choose Redis for low-latency shared state and server-side atomic data-structure operations, not just GET/SET caching. It can handle sessions, counters, quotas, deduplication hints, leaderboards, presence, pub/sub, Streams, job metadata, feature flags, geospatial indexes, Bloom filters/probabilistic membership, approximate distinct counts (HyperLogLog), bitmaps, and supported search/vector/time-series/JSON capabilities depending on distribution/version. Durable checkout and financial state require guarantees beyond a default cache deployment.
+### Start here: intuition and terminology
 
-## Internal working and architecture
-
-A client sends RESP commands over pooled connections. Many core commands execute serially on a shard's command-processing path; network I/O and maintenance may use additional threads/processes. Atomic execution does not turn multiple client commands into one transaction. MULTI/EXEC queues commands for sequential execution without interleaved client commands; it does not provide general rollback on command errors. WATCH provides optimistic check-and-set; Lua scripts execute atomically with respect to other commands, but long scripts block other work on the executing shard. Cluster maps keys to 16,384 hash slots; hash tags co-locate related keys when appropriate. Sentinel monitors and orchestrates failover for non-cluster deployments; Cluster also redistributes slot ownership. Asynchronous replication can lose acknowledged writes on failover.
-
-```mermaid
-flowchart LR
- A[App replicas] --> C[Redis client / slot map]
- C --> P1[(Primary slots A)]
- C --> P2[(Primary slots B)]
- P1 --> R1[(Replica A)]
- P2 --> R2[(Replica B)]
- P1 --> D1[(Optional RDB/AOF)]
- P2 --> D2[(Optional RDB/AOF)]
-```
-
-## Algorithms, design choices and worked example
-
-**Choose type by operation:** strings + INCR for quotas/counters; hashes for object fields; sorted sets (score ordering) for top-N leaderboards and sliding logs; sets for exact membership; HLL for approximate cardinality; bitmaps for dense boolean IDs; GEO for geographic proximity, Streams for retained messages and group pending entries. Pub/Sub is ephemeral with no replay for disconnected subscribers. Streams use XREADGROUP, XACK after processing, XPENDING/XAUTOCLAIM for abandoned work; trimming and persistence must match retention requirement. Pipelining amortizes RTT but is not atomic; script or transaction for compound operations. Memory: 1M 500-byte values require at least 500 MB payload, plus key/object/allocator, replication buffers and fragmentation. RDB snapshots may lose changes since snapshot; AOF fsync policy trades durability vs latency; background rewrite/fork can increase copy-on-write memory pressure. Separate volatile caches from non-evictable quotas and critical leases; fencing is required for correctness beyond a lease.
-
-## Production failures and recovery
-
-| Failure | Detection + mitigation |
-|---|---|
-| p99 spikes during large command | SLOWLOG, latency, key size; avoid KEYS/full scans or huge collection operations on production path, bound scripts and use paged SCAN where suitable. |
-| Memory near maxmemory | Measure used_memory, evictions, fragmentation, backlog; choose explicit eviction policy, quota/bound keys, reduce large values. |
-| Cluster MOVED/ASK | Use cluster-aware client refreshing slot map and migration redirections; avoid indefinite retries. |
-| Failover loses lock/counter | Redis async replication is not strict consensus; use DB invariant/consensus and fencing for sensitive state; treat cache misses as rebuildable. |
-| Pub/Sub consumer offline | Messages gone; if replay needed publish to durable stream/log and persist cursor. |
-| Stream PEL growing | Track pending age, recover abandoned entries with claim, idempotent processing and bounded retention. |
-
-## Interview questions and answers
-
-**Q: Is Redis single-threaded?** Core command execution is typically serialized per shard, not every Redis activity; threads and background tasks vary by version/configuration.
-
-**Q: Does pipeline guarantee atomicity?** No; it batches network sends.
-
-**Q: Sentinel vs Cluster?** Sentinel monitors and fails over primary/replicas without sharding; Cluster distributes slots and manages shard failover.
-
-**Q: Why Redis lock insufficient for money?** Lease expiration, pause, failover and stale owners can permit conflicting actions; enforce invariant at resource using fencing/transaction.
-
-## Related concepts and further reading
-
-[Redis data types](https://redis.io/docs/latest/data-types/) · [Redis persistence](https://redis.io/docs/latest/management/persistence/) · [Distributed locks](../08-infrastructure/distributed-lock.md) · [Caching](caching.md)
-
----
-
-## Additional revision notes and original architecture
-
-The earlier notes below are retained as a companion reference; use the detailed analysis above for operational decisions and the individual chapters for further depth.
+- Redis is an in-memory data-structure store, not simply another database cache. A shared counter, leaderboard and short-lived session are different use cases.
+- **Key/value:** key identifies stored data.
+- **TTL:** expiry time.
+- **Atomic:** operation has no interleaving at its defined execution boundary.
+- **RDB:** snapshot persistence.
+- **AOF:** append-only file persistence.
+- **slot:** logical Redis Cluster key bucket.
+- **PEL:** pending entries list for Streams consumers.
 
 ### Architecture Diagram
 
@@ -74,9 +33,9 @@ flowchart LR
     R -. optional persistence / replication .-> RP[(Replica)]
 ```
 
-
 ### What is Redis?
-Redis is an in-memory data store designed for very low-latency access to data structures and atomic operations. Caching is its most common use case, but it is not its only one.
+- Redis is an in-memory data store designed for very low-latency access to data structures and atomic operations.
+- Caching is its most common use case, but it is not its only one.
 
 Common Redis roles include:
 - caching
@@ -107,16 +66,19 @@ Example: `user:42:name → Shreyas` or `rate:user:42 → 37`.
 Hashes store fields inside one Redis key and are useful for object-like state such as a user's small session or profile snapshot.
 
 #### List
-Lists are ordered collections. They can support queue-like patterns, although dedicated task systems or Streams may be better for durable workflows.
+- Lists are ordered collections.
+- They can support queue-like patterns, although dedicated task systems or Streams may be better for durable workflows.
 
 #### Set
 Sets contain unique members and are useful for membership checks, tags, unique users, and deduplication.
 
 #### Sorted Set
-Sorted sets associate members with scores. They are a natural fit for leaderboards, rankings, scheduled items, and top-K queries.
+- Sorted sets associate members with scores.
+- They are a natural fit for leaderboards, rankings, scheduled items, and top-K queries.
 
 #### Streams
-Redis Streams provide an append-oriented structure with IDs and consumer-group capabilities. They can support lightweight event/work workloads, but Kafka is often better for large durable event streams, long retention, replay, and partition-based scale.
+- Redis Streams provide an append-oriented structure with IDs and consumer-group capabilities.
+- They can support lightweight event/work workloads, but Kafka is often better for large durable event streams, long retention, replay, and partition-based scale.
 
 ### Use case 1 — Caching
 Cache-aside is common:
@@ -142,9 +104,11 @@ Redis is excellent for distributed rate limiting because it provides shared stat
 Client → API Gateway → Redis token bucket → Backend
 ```
 
-A Lua script can perform read → calculate → decide → update atomically. This is important because two gateway instances must not race while updating the same limit.
+- A Lua script can perform read → calculate → decide → update atomically.
+- This is important because two gateway instances must not race while updating the same limit.
 
-Local counters do not enforce a global limit when requests are spread across many application instances. Redis gives those instances shared state.
+- Local counters do not enforce a global limit when requests are spread across many application instances.
+- Redis gives those instances shared state.
 
 ### Use case 3 — Sessions
 Redis can store shared session state so multiple stateless application instances can access it.
@@ -163,7 +127,8 @@ Worker A → critical section
 Worker A → release
 ```
 
-Use an owner identity and expiry/lease. For critical correctness, consider fencing tokens because an expired lease does not physically stop a paused process from continuing.
+- Use an owner identity and expiry/lease.
+- For critical correctness, consider fencing tokens because an expired lease does not physically stop a paused process from continuing.
 
 Do not introduce a distributed lock when a database transaction or row lock already protects the invariant.
 
@@ -217,7 +182,8 @@ Redis can temporarily remember processed request IDs:
 
 A repeated request can be recognized without executing the operation again.
 
-For financial correctness, Redis should not automatically be the only durable record. The authoritative business transaction should remain in the durable transaction store.
+- For financial correctness, Redis should not automatically be the only durable record.
+- The authoritative business transaction should remain in the durable transaction store.
 
 ### Use case 10 — Pub/Sub
 Redis Pub/Sub broadcasts ephemeral messages to subscribers:
@@ -254,50 +220,6 @@ Redis supports geospatial operations for use cases such as nearby drivers, store
 
 For complex spatial analytics, compare Redis with specialized geospatial databases/search systems rather than using it automatically.
 
-### Persistence
-Redis can persist data using RDB snapshots and AOF-style logging.
-
-#### RDB
-Periodic snapshots are compact and useful for recovery, but a crash can lose changes since the latest snapshot.
-
-#### AOF
-Write operations can be logged for replay. Durability depends on the configured fsync policy and has performance trade-offs.
-
-A pure cache may tolerate losing all Redis state. A coordination or business-state workload may require stronger recovery guarantees.
-
-### Replication
-Redis can replicate data for availability and read scaling.
-
-Replication does not automatically mean every read observes the latest write. Understand the consistency guarantees and lag of the deployment.
-
-### Redis Cluster and sharding
-Redis Cluster distributes keys across hash slots:
-
-```text
-Key → hash slot → Redis shard
-```
-
-This lets a dataset and workload exceed one node's capacity.
-
-Cross-key operations become harder when keys are on different shards. Related keys can sometimes be deliberately placed together using hash-tagging features supported by the deployment.
-
-### Hot keys
-A hot key can overload one Redis shard even when overall traffic looks reasonable.
-
-Mitigations include local application caching, replicating hot values, request coalescing, splitting the key when semantics allow, and CDN caching for suitable content.
-
-### Cache stampede
-When a hot key expires, thousands of requests can miss simultaneously and overload the database.
-
-Use TTL jitter, request coalescing, short locks, stale-while-revalidate, or cache warming.
-
-### Redis failure
-Always ask what Redis is responsible for.
-
-If it is only a cache, the DB can potentially serve misses. But a full fallback can overload the DB, so use rate limiting, load shedding, local fallback, and controlled recovery.
-
-If Redis stores sessions, presence, rate-limit state, or coordination data, the failure semantics are different and must be designed explicitly.
-
 ### Redis vs database
 | Requirement | Redis | Relational DB |
 |---|---|---|
@@ -315,13 +237,6 @@ Kafka is designed around durable distributed logs, partitions, consumer groups, 
 
 Redis Pub/Sub should not replace Kafka when durable delivery and replay are requirements.
 
-### Performance considerations
-Redis is fast because much of the workload is memory-based and many commands are O(1) or O(log N), although complexity depends on the command and data structure.
-
-Production constraints include memory capacity, network bandwidth, command complexity, large values, hot keys, persistence overhead, replication traffic, and connection count.
-
-A single expensive command or very large value can affect latency for many requests. Keep latency-sensitive Redis workloads away from pathological operations.
-
 ### Common mistakes
 - saying Redis is only a cache
 - storing the only copy of critical business data without a durability plan
@@ -332,7 +247,9 @@ A single expensive command or very large value can affect latency for many reque
 - ignoring memory eviction behavior
 - putting unrelated critical workloads into one cluster without considering blast radius
 
-### SDE-1/SDE-2 interview points
+### Foundation recap and interview prompts
+
+#### SDE-1/SDE-2 interview points
 For any Redis usage, explain:
 1. Why Redis is needed.
 2. Which data structure is used.
@@ -345,7 +262,7 @@ For any Redis usage, explain:
 9. Consistency requirements.
 10. Why Redis is preferable to a DB, local memory, Kafka, or another tool.
 
-### Quick revision
+#### Quick revision
 ```text
 Redis
  ├── Cache
@@ -364,3 +281,127 @@ Redis
 ```
 
 > Remember: Redis is a high-speed data and coordination tool, not merely a cache.
+
+---
+
+## Part 2 — Engineering deep dive
+
+- Continue after you can explain the basic concept and draw the request or data flow.
+- The following material covers implementation choices, production failures, and interview follow-ups.
+
+### Advanced topics from the earlier notes
+
+Read these after the core explanations; they build toward the production examples that follow.
+
+#### Persistence
+Redis can persist data using RDB snapshots and AOF-style logging.
+
+##### RDB
+Periodic snapshots are compact and useful for recovery, but a crash can lose changes since the latest snapshot.
+
+##### AOF
+Write operations can be logged for replay. Durability depends on the configured fsync policy and has performance trade-offs.
+
+- A pure cache may tolerate losing all Redis state.
+- A coordination or business-state workload may require stronger recovery guarantees.
+
+#### Replication
+Redis can replicate data for availability and read scaling.
+
+- Replication does not automatically mean every read observes the latest write.
+- Understand the consistency guarantees and lag of the deployment.
+
+#### Redis Cluster and sharding
+Redis Cluster distributes keys across hash slots:
+
+```text
+Key → hash slot → Redis shard
+```
+
+This lets a dataset and workload exceed one node's capacity.
+
+- Cross-key operations become harder when keys are on different shards.
+- Related keys can sometimes be deliberately placed together using hash-tagging features supported by the deployment.
+
+#### Hot keys
+A hot key can overload one Redis shard even when overall traffic looks reasonable.
+
+Mitigations include local application caching, replicating hot values, request coalescing, splitting the key when semantics allow, and CDN caching for suitable content.
+
+#### Cache stampede
+When a hot key expires, thousands of requests can miss simultaneously and overload the database.
+
+Use TTL jitter, request coalescing, short locks, stale-while-revalidate, or cache warming.
+
+#### Redis failure
+Always ask what Redis is responsible for.
+
+- If it is only a cache, the DB can potentially serve misses.
+- But a full fallback can overload the DB, so use rate limiting, load shedding, local fallback, and controlled recovery.
+
+If Redis stores sessions, presence, rate-limit state, or coordination data, the failure semantics are different and must be designed explicitly.
+
+#### Performance considerations
+Redis is fast because much of the workload is memory-based and many commands are O(1) or O(log N), although complexity depends on the command and data structure.
+
+Production constraints include memory capacity, network bandwidth, command complexity, large values, hot keys, persistence overhead, replication traffic, and connection count.
+
+- A single expensive command or very large value can affect latency for many requests.
+- Keep latency-sensitive Redis workloads away from pathological operations.
+
+### What, why and where
+
+- Choose Redis for low-latency shared state and server-side atomic data-structure operations, not just GET/SET caching.
+- It can handle sessions, counters, quotas, deduplication hints, leaderboards, presence, pub/sub, Streams, job metadata, feature flags, geospatial indexes, Bloom filters/probabilistic membership, approximate distinct counts (HyperLogLog), bitmaps, and supported search/vector/time-series/JSON capabilities depending on distribution/version.
+- Durable checkout and financial state require guarantees beyond a default cache deployment.
+
+### Internal working and architecture
+
+- A client sends RESP commands over pooled connections.
+- Many core commands execute serially on a shard's command-processing path; network I/O and maintenance may use additional threads/processes.
+- Atomic execution does not turn multiple client commands into one transaction.
+- MULTI/EXEC queues commands for sequential execution without interleaved client commands; it does not provide general rollback on command errors.
+- WATCH provides optimistic check-and-set; Lua scripts execute atomically with respect to other commands, but long scripts block other work on the executing shard.
+- Cluster maps keys to 16,384 hash slots; hash tags co-locate related keys when appropriate.
+- Sentinel monitors and orchestrates failover for non-cluster deployments; Cluster also redistributes slot ownership.
+- Asynchronous replication can lose acknowledged writes on failover.
+
+```mermaid
+flowchart LR
+ A[App replicas] --> C[Redis client / slot map]
+ C --> P1[(Primary slots A)]
+ C --> P2[(Primary slots B)]
+ P1 --> R1[(Replica A)]
+ P2 --> R2[(Replica B)]
+ P1 --> D1[(Optional RDB/AOF)]
+ P2 --> D2[(Optional RDB/AOF)]
+```
+
+### Algorithms, design choices and worked example
+
+**Choose type by operation:** strings + INCR for quotas/counters; hashes for object fields; sorted sets (score ordering) for top-N leaderboards and sliding logs; sets for exact membership; HLL for approximate cardinality; bitmaps for dense boolean IDs; GEO for geographic proximity, Streams for retained messages and group pending entries. Pub/Sub is ephemeral with no replay for disconnected subscribers. Streams use XREADGROUP, XACK after processing, XPENDING/XAUTOCLAIM for abandoned work; trimming and persistence must match retention requirement. Pipelining amortizes RTT but is not atomic; script or transaction for compound operations. Memory: 1M 500-byte values require at least 500 MB payload, plus key/object/allocator, replication buffers and fragmentation. RDB snapshots may lose changes since snapshot; AOF fsync policy trades durability vs latency; background rewrite/fork can increase copy-on-write memory pressure. Separate volatile caches from non-evictable quotas and critical leases; fencing is required for correctness beyond a lease.
+
+### Production failures and recovery
+
+| Failure | Detection + mitigation |
+|---|---|
+| p99 spikes during large command | SLOWLOG, latency, key size; avoid KEYS/full scans or huge collection operations on production path, bound scripts and use paged SCAN where suitable. |
+| Memory near maxmemory | Measure used_memory, evictions, fragmentation, backlog; choose explicit eviction policy, quota/bound keys, reduce large values. |
+| Cluster MOVED/ASK | Use cluster-aware client refreshing slot map and migration redirections; avoid indefinite retries. |
+| Failover loses lock/counter | Redis async replication is not strict consensus; use DB invariant/consensus and fencing for sensitive state; treat cache misses as rebuildable. |
+| Pub/Sub consumer offline | Messages gone; if replay needed publish to durable stream/log and persist cursor. |
+| Stream PEL growing | Track pending age, recover abandoned entries with claim, idempotent processing and bounded retention. |
+
+### Interview questions and answers
+
+**Q: Is Redis single-threaded?** Core command execution is typically serialized per shard, not every Redis activity; threads and background tasks vary by version/configuration.
+
+**Q: Does pipeline guarantee atomicity?** No; it batches network sends.
+
+**Q: Sentinel vs Cluster?** Sentinel monitors and fails over primary/replicas without sharding; Cluster distributes slots and manages shard failover.
+
+**Q: Why Redis lock insufficient for money?** Lease expiration, pause, failover and stale owners can permit conflicting actions; enforce invariant at resource using fencing/transaction.
+
+### Related concepts and further reading
+
+[Redis data types](https://redis.io/docs/latest/data-types/) · [Redis persistence](https://redis.io/docs/latest/management/persistence/) · [Distributed locks](../08-infrastructure/distributed-lock.md) · [Caching](caching.md)

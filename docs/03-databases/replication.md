@@ -2,13 +2,34 @@
 
 [Module index](README.md) · [Handbook](../../README.md)
 
-## What, why and where
+## Part 1 — Foundations
 
-Replication copies logical changes or physical log/state to other nodes for fault tolerance and sometimes read scaling. A replica is not a backup and replication is not sharding. Leader-follower replication centralizes writes; multi-leader can accept multiple write locations but needs conflict semantics; leaderless systems coordinate reads and writes across replicas.
+### Start here: intuition and terminology
 
-## Internal working and architecture
+- If the primary database fails, a second copy can help restore service. A replica can also serve suitable reads to reduce primary demand.
+- **Leader/primary:** authoritative writer in a single-leader design.
+- **Follower/replica:** copy of data.
+- **replication lag:** delay before changes reach or apply on it.
+- **Synchronous vs asynchronous:** whether acknowledgement waits for configured replica confirmation.
+- **Failover:** change active authority.
+- **fencing:** prevent stale owners from writing.
 
-The primary commits a transaction and emits log records; replicas receive, persist and apply them. Asynchronous acknowledgement can return before replicas catch up, so a primary crash may lose acknowledged recent updates. Synchronous replication waits for configured acknowledgments; whether waiting is for receive, durable flush or apply is engine-specific. Failover elects/promotes a suitable replica and fences the old primary; clients refresh topology and reconnect.
+### What, why and where
+
+- Replication copies logical changes or physical log/state to other nodes for fault tolerance and sometimes read scaling.
+- A replica is not a backup and replication is not sharding.
+- Leader-follower replication centralizes writes; multi-leader can accept multiple write locations but needs conflict semantics; leaderless systems coordinate reads and writes across replicas.
+
+---
+
+## Part 2 — Engineering deep dive
+
+### Internal working and architecture
+
+- The primary commits a transaction and emits log records; replicas receive, persist and apply them.
+- Asynchronous acknowledgement can return before replicas catch up, so a primary crash may lose acknowledged recent updates.
+- Synchronous replication waits for configured acknowledgments; whether waiting is for receive, durable flush or apply is engine-specific.
+- Failover elects/promotes a suitable replica and fences the old primary; clients refresh topology and reconnect.
 
 ```mermaid
 flowchart LR
@@ -21,11 +42,11 @@ flowchart LR
  F -.-> R1
 ```
 
-## Algorithms, design choices and worked example
+### Algorithms, design choices and worked example
 
 **Read-your-writes:** direct same-session reads to primary, or use a commit-log position and wait for a replica to catch up (bounded). **Lag:** measure bytes/time behind and distinguish receive from apply lag. **Promotion:** select eligible replica, fence old leader, update routing and rejoin old primary safely. Example: primary acknowledges write at t0, follower receives at t0+80 ms. A read routed to follower at t0+20 ms may see old state. A read-after-write token or primary read solves that session requirement; globally forcing every read to primary loses read scaling. For majority replication, a 3-node consensus group tolerates one failure but a 2-node loss prevents a majority; simple asynchronous replicas do not automatically provide these consensus guarantees.
 
-## Production failures and recovery
+### Production failures and recovery
 
 | Failure | Recovery |
 |---|---|
@@ -35,7 +56,7 @@ flowchart LR
 | Replication copies accidental deletion | Restore point-in-time from independent backups, verify and recover selected rows. |
 | Slow synchronous replica stalls writes | Check configured quorum; failover or change policy only with explicit RPO/availability tradeoff. |
 
-## Interview questions and answers
+### Interview questions and answers
 
 **Q: Why async replicas can lose data?** Acknowledged primary updates may not have reached surviving nodes.
 
@@ -45,6 +66,6 @@ flowchart LR
 
 **Q: Can you use replicas to scale write traffic?** Single-primary replication primarily scales reads/availability; partitioning distributes writes.
 
-## Related concepts and further reading
+### Related concepts and further reading
 
 [Sharding](sharding.md) · [Consensus](../06-reliability/consensus.md) · [PostgreSQL replication](https://www.postgresql.org/docs/current/warm-standby.html)

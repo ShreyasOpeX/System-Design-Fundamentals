@@ -2,6 +2,16 @@
 
 A first-principles, interview-to-production system design notebook for backend engineers. Learn the mechanism, then its trade-offs, failure modes and recovery procedures; do not memorize architecture diagrams without understanding the request paths.
 
+## How to use this handbook
+
+**Pass 1 — foundations and core working:** learn the problem, terms, request/data flow and everyday examples in Part 1. Read the foundations of every module before attempting the deeper material.
+
+**Pass 2 — production engineering:** return to Part 2 for algorithms, precise guarantees, trade-offs, sizing drills, failure diagnosis and scenario-driven interview questions. The difficult material has been retained, not simplified away.
+
+**Pass 3 — apply:** start with URL shortener and notification, then file storage, search, chat, commerce and the project designs. Each has a front-loaded problem, API/event contract, data-model guide and capacity example; read the existing architecture next, and the failure drills last.
+
+The broad comparison/overview chapters are optional revision companions to dedicated topic chapters. They are retained for reference; no need to read a repeated explanation twice in your first pass.
+
 ## Learning map
 
 ### [Foundations and quantitative design](docs/01-fundamentals/README.md)
@@ -95,14 +105,11 @@ Learn reusable components underlying the designs, including discovery, storage, 
 
 ## Chapter structure
 
-- **What, why and where:** concept, motivation, correct use cases and limits.
-- **Internal working and architecture:** concrete request/data lifecycle and Mermaid diagrams.
-- **Algorithms, design choices and worked example:** implementation logic, trade-offs, capacity calculations where applicable.
-- **Production failures and recovery:** symptom, likely cause, diagnostic signals, prevention, safe recovery and correctness considerations.
-- **Interview questions and answers:** reasoning-oriented response, not single-line memorization.
-- **Related concepts and further reading:** cross-links to adjacent chapters and selected primary documentation.
+- **Part 1 — Foundations:** plain-language intuition, key terminology before formal definitions, core working and foundational diagrams.
+- **Part 2 — Engineering deep dive:** internal mechanisms, algorithms and worked examples, design choices, production failure diagnosis and recovery, interview Q&As, and related reading.
+- **Case studies:** start with requirements, APIs/events, logical storage and capacity estimates; then study the original architecture and complete detailed notes; finish with the advanced production engineering appendix.
 
-Existing system designs include their original architecture diagrams and detailed notes, plus production-focused failure-path appendices. The TradeSentry and MediSureAI appendices label recommended hardening separately from the existing implementation.
+Existing technical content, original architecture diagrams and detailed project explanations are retained. New schemas, API contracts and sizing estimates are explicitly illustrative unless documented as existing implementation. TradeSentry and MediSureAI continue to distinguish implemented features from recommendations.
 
 ## Revision checklist
 
@@ -118,4 +125,4 @@ Existing system designs include their original architecture diagrams and detaile
 
 ## Documentation maintenance
 
-49 topic and case-study chapters across eight modules. Add a dedicated file for every substantial concept; avoid duplicating whole chapters. Preserve original case-study architecture when updating operational notes. Update both module and root indexes and check relative links before submitting a PR. Algorithms and numerical examples are illustrative unless stated otherwise; validate settings against the deployed version and measured workload.
+49 topic and case-study chapters across eight modules. Add a dedicated file for every substantial concept; use overview chapters for comparison and revision. Define terms before using them and prefer short bullet points, tables and worked examples. Preserve original case-study architecture when updating operational notes. Update both module and root indexes and check relative links before submitting a PR. Algorithms and numerical examples are illustrative unless stated otherwise; validate settings against the deployed version and measured workload.

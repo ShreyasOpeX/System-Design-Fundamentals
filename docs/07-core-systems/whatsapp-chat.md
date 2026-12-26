@@ -1,5 +1,44 @@
 # WhatsApp-like Chat — HLD
 
+[Module index](README.md) · [Handbook](../../README.md)
+
+## Start here — problem, contracts, data and scale
+
+### 1. Requirements and boundaries
+
+- Send direct/group messages, acknowledge durable acceptance, push to connected devices, sync offline devices, and support delivery/read state.
+- Per-conversation ordering matters more than global ordering. Presence and typing can be ephemeral; durable messages cannot.
+- Security and end-to-end encryption are distinct from transport encryption and require explicit design.
+
+### 2. API and protocol contracts (illustrative)
+
+| Interface | Input | Result |
+|---|---|---|
+| POST /conversations | participants, optional group metadata | conversationId |
+| WebSocket send | conversationId, clientMessageId, payload/ciphertext | accepted messageId and sequence after durable commit |
+| WebSocket message | conversationId, messageId, sequence, payload/ciphertext | device ACK when received under delivery policy |
+| GET /conversations/{id}/messages?afterSeq=42 | cursor, limit, authorized member | ordered history and next cursor |
+| WebSocket receipt | conversationId, delivered/read sequence | idempotent cursor update |
+
+### 3. Logical data model
+
+- Conversation(conversation_id PK, type, metadata, created_at).
+- Membership(conversation_id, user_id, role, joined_at); unique conversation/user.
+- Message(conversation_id, sequence, message_id, sender_id, client_message_id, payload_or_ciphertext, created_at); unique conversation/sequence and stable sender/client retry identity.
+- DeviceCursor(conversation_id, device_id, delivered_seq, read_seq); connection registry holds temporary gateway/device mapping and lease.
+
+### 4. Capacity example
+
+- 10M DAU × 20 messages/day = 200M/day, ~2,315 messages/s average, ~11,574/s at 5× peak.
+- At 1 KB/message logical payload, ~200 GB/day; ~6 TB per 30 days before replication, indexes, receipts and media.
+- Group fan-out multiplies push operations by recipient/device count; share durable message history and use per-device cursors. Media bytes belong separately in object storage.
+
+---
+
+## Original design and detailed working
+
+The earlier architecture and design notes follow. Read the core flow before moving to the production engineering appendix.
+
 ## Architecture Diagram
 
 ```text
@@ -53,10 +92,15 @@ Load Balancer
 1-to-1 messaging, groups, real-time delivery, offline users, sent/delivered/read states, presence, typing indicators, media, message history, and multi-device sync.
 
 ## Architecture
-Clients → Load Balancer → WebSocket Gateway → Chat Service. Redis stores ephemeral connection routing/presence. Chat Service writes Message DB + Outbox. Outbox → Kafka → Delivery Workers → Redis → target WebSocket. Offline recipients use push notification and later sync.
+- Clients → Load Balancer → WebSocket Gateway → Chat Service.
+- Redis stores ephemeral connection routing/presence.
+- Chat Service writes Message DB + Outbox.
+- Outbox → Kafka → Delivery Workers → Redis → target WebSocket.
+- Offline recipients use push notification and later sync.
 
 ## Why WebSockets?
-HTTP polling repeatedly asks whether something changed. WebSockets provide a persistent bidirectional channel so the server can push immediately.
+- HTTP polling repeatedly asks whether something changed.
+- WebSockets provide a persistent bidirectional channel so the server can push immediately.
 
 ## Connection registry
 The system needs to know which WebSocket server holds a user's connection. Example: user A → WS17. For multiple devices, one user can map to multiple WebSocket servers.
@@ -64,19 +108,24 @@ The system needs to know which WebSocket server holds a user's connection. Examp
 Redis is suitable for this ephemeral mapping.
 
 ## Message persistence
-Messages must be durable before delivery is treated as reliable. Typical fields: message_id, conversation_id, sender_id, sequence_number, type, content/media reference, created_at.
+- Messages must be durable before delivery is treated as reliable.
+- Typical fields: message_id, conversation_id, sender_id, sequence_number, type, content/media reference, created_at.
 
 ## DB + Kafka
-Avoid the dual-write gap where the DB succeeds but Kafka publish fails. Use a transactional outbox: one DB transaction writes the message and an outbox event.
+- Avoid the dual-write gap where the DB succeeds but Kafka publish fails.
+- Use a transactional outbox: one DB transaction writes the message and an outbox event.
 
 ## Ordering
-Use conversationId as the Kafka key so events for one conversation go to one partition. Do not attempt global ordering across all conversations.
+- Use conversationId as the Kafka key so events for one conversation go to one partition.
+- Do not attempt global ordering across all conversations.
 
 ## Offline delivery
 If the recipient has no active connection: persist the message, send push notification, reconnect, then synchronize after the last acknowledged sequence.
 
 ## Message ID vs sequence number
-Message ID identifies the message. Sequence number orders messages inside a conversation. A client can say it has everything through sequence 102 and request later messages.
+- Message ID identifies the message.
+- Sequence number orders messages inside a conversation.
+- A client can say it has everything through sequence 102 and request later messages.
 
 ## Delivery states
 SENT → DELIVERED → READ. A read receipt can acknowledge “read through sequence N”.
@@ -88,13 +137,16 @@ Typing is transient. Send it as an ephemeral WebSocket event rather than writing
 Use heartbeat + Redis TTL. If heartbeats stop, the presence entry expires.
 
 ## Groups
-Small groups can fan out to members. Very large groups need hybrid or fan-out-on-read strategies to avoid millions of delivery records.
+- Small groups can fan out to members.
+- Very large groups need hybrid or fan-out-on-read strategies to avoid millions of delivery records.
 
 ## Media
-Do not send multi-GB media through Kafka or the message DB. Upload directly to object storage and put only the object reference in the message.
+- Do not send multi-GB media through Kafka or the message DB.
+- Upload directly to object storage and put only the object reference in the message.
 
 ## Exactly-once
-Network failures make true exactly-once delivery difficult. Practical approach: at-least-once processing + message IDs + client deduplication.
+- Network failures make true exactly-once delivery difficult.
+- Practical approach: at-least-once processing + message IDs + client deduplication.
 
 ## Multi-device sync
 Each device maintains a synchronization position and requests events after that position when reconnecting.
@@ -103,10 +155,18 @@ Each device maintains a synchronization position and requests events after that 
 Use durable tombstone/update events so offline clients learn about deletions and edits.
 
 ## Scaling
-WebSocket layer scales horizontally. Kafka partitions scale asynchronous processing. Message storage partitions according to conversation workload. Redis handles ephemeral routing/presence. Object storage handles media.
+- WebSocket layer scales horizontally.
+- Kafka partitions scale asynchronous processing.
+- Message storage partitions according to conversation workload.
+- Redis handles ephemeral routing/presence.
+- Object storage handles media.
 
 ## Failure handling
-WS server dies → reconnect + sync. Redis dies → routing/presence degrade; durable messages remain safe. Kafka dies → outbox preserves events. Worker dies → Kafka redelivery + idempotency. User offline → push + later synchronization.
+- WS server dies → reconnect + sync.
+- Redis dies → routing/presence degrade; durable messages remain safe.
+- Kafka dies → outbox preserves events.
+- Worker dies → Kafka redelivery + idempotency.
+- User offline → push + later synchronization.
 
 ## Interview point
 SEND → PERSIST → OUTBOX → KAFKA → DELIVERY → ONLINE WebSocket / OFFLINE Push + Sync.
@@ -161,13 +221,15 @@ A hybrid strategy can persist the message once and let members pull/synchronize 
 
 ## Multi-device delivery
 
-A user may have a phone, laptop, and tablet connected simultaneously. Delivery should therefore target all authorized active devices or maintain a per-device synchronization position.
+- A user may have a phone, laptop, and tablet connected simultaneously.
+- Delivery should therefore target all authorized active devices or maintain a per-device synchronization position.
 
 A device that was offline can recover by syncing durable messages rather than relying on missed WebSocket events.
 
 ## End-to-end encryption
 
-In an end-to-end encrypted design, clients encrypt message content before sending it to the server. The server primarily transports ciphertext.
+- In an end-to-end encrypted design, clients encrypt message content before sending it to the server.
+- The server primarily transports ciphertext.
 
 This improves privacy but complicates:
 - server-side search
@@ -184,7 +246,8 @@ If a WebSocket server crashes, the client reconnects and synchronizes missed mes
 
 If Kafka is unavailable, the outbox preserves the event until publication succeeds.
 
-If a delivery worker crashes after sending a message, Kafka may redeliver it. Message IDs allow the consumer/device to deduplicate.
+- If a delivery worker crashes after sending a message, Kafka may redeliver it.
+- Message IDs allow the consumer/device to deduplicate.
 
 ## Interview takeaway
 
@@ -192,15 +255,22 @@ If a delivery worker crashes after sending a message, Kafka may redeliver it. Me
 
 ---
 
-## Production engineering appendix: Chat delivery, ordering and reconnect operations
+## Part 2 — Advanced production engineering appendix: Chat delivery, ordering and reconnect operations
 
 ### What, why and where
 
-Chat system supports real-time online push with durable message history and offline recovery. Design distinguishes acceptance by server, delivery to device and read receipt. WebSocket is transport, not durable queue or database. Strong ordering across all chats is unnecessary; per-conversation ordering and duplicate suppression matter.
+- Chat system supports real-time online push with durable message history and offline recovery.
+- Design distinguishes acceptance by server, delivery to device and read receipt.
+- WebSocket is transport, not durable queue or database.
+- Strong ordering across all chats is unnecessary; per-conversation ordering and duplicate suppression matter.
 
 ### Internal working and architecture
 
-Client keeps authenticated socket to gateway; connection registry maps user/device to gateway and epoch/TTL. Send message with client-generated stable ID; message service allocates conversation sequence and persists durable record + event/outbox before confirming accepted. Event consumers route to online device(s); offline users fetch history by cursor on reconnect. Message ACKs and read positions persisted where required. End-to-end encryption, if implemented, requires device key management and authenticated ciphertext; server delivery metadata remains separate.
+- Client keeps authenticated socket to gateway; connection registry maps user/device to gateway and epoch/TTL.
+- Send message with client-generated stable ID; message service allocates conversation sequence and persists durable record + event/outbox before confirming accepted.
+- Event consumers route to online device(s); offline users fetch history by cursor on reconnect.
+- Message ACKs and read positions persisted where required.
+- End-to-end encryption, if implemented, requires device key management and authenticated ciphertext; server delivery metadata remains separate.
 
 ```mermaid
 sequenceDiagram
@@ -222,7 +292,12 @@ sequenceDiagram
 
 ### Algorithms, design choices and worked example
 
-Order per conversation using partition/authoritative sequence service or DB counter with atomic append; assign sequence only under defined invariant, gaps may occur and should be recoverable. Dedupe unique(conversation, sender/device, client_message_id); compare payload if reused. Fan-out-on-write for small groups (per recipient pointers/receipts), fan-out-on-read for very large groups with shared message log and member cursors; choose hybrid based on group size. Example 10k msgs/s × 1 KiB ≈10 MiB/s payload before replication/metadata; group broadcast to 100 recipients amplifies delivery operations up to 100×. Presence and typing ephemeral TTL signals; don't require durable delivery of typing. Reconnect with exponential jitter, cursor(last delivered seq) and bounded page size, merge duplicates.
+- Order per conversation using partition/authoritative sequence service or DB counter with atomic append; assign sequence only under defined invariant, gaps may occur and should be recoverable.
+- Dedupe unique(conversation, sender/device, client_message_id); compare payload if reused.
+- Fan-out-on-write for small groups (per recipient pointers/receipts), fan-out-on-read for very large groups with shared message log and member cursors; choose hybrid based on group size.
+- Example 10k msgs/s × 1 KiB ≈10 MiB/s payload before replication/metadata; group broadcast to 100 recipients amplifies delivery operations up to 100×.
+- Presence and typing ephemeral TTL signals; don't require durable delivery of typing.
+- Reconnect with exponential jitter, cursor(last delivered seq) and bounded page size, merge duplicates.
 
 ### Production failures and recovery
 

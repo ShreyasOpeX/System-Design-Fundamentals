@@ -4,6 +4,12 @@
 
 Study complete designs, then trace correctness, scale and failure recovery. Existing architecture diagrams and project details are retained; supplemental diagrams focus on specific behavior.
 
+## Learning sequence
+
+- **First pass:** read each case's problem, API/event contracts, logical data model and sizing example before tracing its original architecture.
+- **Second pass:** read the detailed design and original notes; save the advanced production engineering appendix for after the core flow is clear.
+- **Revision:** use comparison and overview chapters as references; they intentionally retain earlier material, without requiring a second reading on the first pass.
+
 ## Suggested study order
 
 1. [URL shortener](url-shortener.md)
