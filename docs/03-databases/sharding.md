@@ -2,13 +2,36 @@
 
 [Module index](README.md) · [Handbook](../../README.md)
 
-## What, why and where
+## Part 1 — Foundations
 
-Horizontal partitioning divides rows by key; sharding distributes partitions across independent nodes/failure domains. Vertical partitioning splits columns or service-owned domains. Sharding increases storage/write capacity but creates routing, cross-shard joins, rebalancing and distributed transaction costs. Prefer scaling a single database first when it meets measured requirements.
+### Start here: intuition and terminology
 
-## Internal working and architecture
+- A database that cannot store or write all orders on one machine can split orders across machines, for example by customer ID.
+- **Partition:** logical subdivision of data.
+- **Shard:** subset hosted on a distinct database/node group.
+- **Shard key:** field determining routing.
+- **Hot shard:** disproportionate traffic/data.
+- **Rebalancing:** move ownership of some data.
+- **CDC:** change data capture, streaming committed changes.
 
-A routing layer maps a key to a shard using hash, range or a directory. Shards typically have independent replicas. Partition-local reads and writes avoid coordination. Cross-shard reads fan out to several shards and merge results; cross-shard writes require a defined saga or transaction protocol. Shard metadata and epoch must be reliable to prevent two owners accepting the same logical key.
+### What, why and where
+
+- Horizontal partitioning divides rows by key; sharding distributes partitions across independent nodes/failure domains.
+- Vertical partitioning splits columns or service-owned domains.
+- Sharding increases storage/write capacity but creates routing, cross-shard joins, rebalancing and distributed transaction costs.
+- Prefer scaling a single database first when it meets measured requirements.
+
+---
+
+## Part 2 — Engineering deep dive
+
+### Internal working and architecture
+
+- A routing layer maps a key to a shard using hash, range or a directory.
+- Shards typically have independent replicas.
+- Partition-local reads and writes avoid coordination.
+- Cross-shard reads fan out to several shards and merge results; cross-shard writes require a defined saga or transaction protocol.
+- Shard metadata and epoch must be reliable to prevent two owners accepting the same logical key.
 
 ```mermaid
 flowchart TD
@@ -20,11 +43,11 @@ flowchart TD
  S1 -.->|snapshot + CDC| S3
 ```
 
-## Algorithms, design choices and worked example
+### Algorithms, design choices and worked example
 
 **Range:** good for range scans, risks sequential write hotspot. **Hash:** balances many distinct keys, scatters range queries. **Directory:** explicit tenant→shard mapping, flexible migrations but metadata service critical. **Virtual shards:** fixed large logical buckets (e.g. 1,024), map buckets to physical nodes to move small subsets rather than rehash full dataset. Example: for global orders by customer_id, each customer's timeline is local; a worldwide newest-50 query can request top 50 per shard and merge with a heap (O(K log S) merge for S sorted lists, after initializing heap). For rebalancing, snapshot source, stream change log, catch up, validate counts/checksums and business invariants, fence writes at old owner, atomically publish new epoch; support rollback before deleting old copy. A hot key cannot be distributed by simple hash alone; split independent subkeys, isolate or serialize admission.
 
-## Production failures and recovery
+### Production failures and recovery
 
 | Failure | Mitigation |
 |---|---|
@@ -34,7 +57,7 @@ flowchart TD
 | Migration saturates DB | Throttle copy and CDC, monitor lag and p99, pause if budget violated. |
 | Shard down | Replicate and fail over per shard; do not pretend partial data is complete. |
 
-## Interview questions and answers
+### Interview questions and answers
 
 **Q: Hash vs range?** Hash balances many keys; range preserves locality and ordered scans but hot ranges need splitting.
 
@@ -44,6 +67,6 @@ flowchart TD
 
 **Q: Unique global IDs across shards?** Generate globally unique IDs or allocate disjoint ranges; a local UNIQUE constraint is not a global guarantee.
 
-## Related concepts and further reading
+### Related concepts and further reading
 
 [Consistent hashing](consistent-hashing.md) · [Replication](replication.md) · [Distributed IDs](../08-infrastructure/distributed-id-generator.md)

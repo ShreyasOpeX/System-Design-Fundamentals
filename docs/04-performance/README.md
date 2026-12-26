@@ -4,6 +4,12 @@
 
 Reduce origin work and keep demand within sustainable limits.
 
+## Learning sequence
+
+- **First pass:** read the foundations and core working in each chapter. Understand the terms and draw the basic request/data path.
+- **Second pass:** return to the engineering deep dive for algorithms, trade-offs, operational failure recovery and interview follow-ups.
+- **Revision:** use comparison and overview chapters as references; they intentionally retain earlier material, without requiring a second reading on the first pass.
+
 ## Suggested study order
 
 1. [Caching](caching.md)

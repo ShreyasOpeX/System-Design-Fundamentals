@@ -1,5 +1,40 @@
 # MediSureAI - V1 and V2 System Design
 
+[Module index](README.md) · [Handbook](../../README.md)
+
+## Start here — problem, contracts, data and scale
+
+### 1. Reading guide
+
+- Two paths: document ingestion turns authorized policy documents into searchable evidence; query processing retrieves relevant evidence and produces a grounded response.
+- The agent selects tools/routing; SRLM reasons over retrieved context. RAG means retrieval-augmented generation: find evidence before generating an answer.
+- An embedding is a numeric representation for similarity search; a vector index accelerates nearest-neighbor retrieval; a chunk is a segment of extracted document text.
+- Preserve the distinction between implemented V1 and V2 design directions. Scalability exercises below are hypothetical, not claimed benchmarks.
+
+### 2. Existing API boundary preview
+
+| Actual V1 path documented below | Role |
+|---|---|
+| POST /api/chat/ask | Legacy/simple RAG path |
+| POST /api/query | Agent orchestration and routing |
+| POST /api/srlm | Direct SRLM reasoning path |
+| Document upload/processing | Store metadata, queue extraction/chunking/embedding (specific route not asserted here) |
+
+- In a logical query contract, authorized query text/context produces answer, evidence references and appropriate uncertainty/status. This describes the boundary, not a new claim about exact DTO field names.
+- Logical data entities: document metadata and state, extracted content, document/chunk IDs, embedding/vector records, authorized query/session context. The detailed persistence implementation and actual pathways remain below.
+
+### 3. Capacity exercise
+
+- Assume 10k queries/day and 1k document ingestions/day, then ~0.116 queries/s average plus separate ingest work; apply peak factor and measure model inference/token/provider limits, not just HTTP QPS.
+- If each document yields 100 chunks, 100k embeddings/day. An illustrative 768-dimensional float32 vector is 3,072 bytes, so raw vectors alone are ~307 MB/day per index copy (before text, metadata, HNSW overhead and replication). Actual dimensions and workload depend on the deployed embedding model.
+- Asynchronous ingest protects interactive query latency; document access controls, evidence validity and privacy must remain enforced.
+
+---
+
+## Original design and detailed working
+
+The earlier architecture and design notes follow. Read the core flow before moving to the production engineering appendix.
+
 MediSureAI is a Spring Boot + React healthcare insurance system that combines document-grounded retrieval, agent-based routing, and an SRLM reasoning pipeline.
 
 This document separates:
@@ -154,7 +189,8 @@ This is the older/simple retrieval path.
           v
     SRLMResponse
 
-The React client also exposes the SRLM endpoint through its query helper. The patient chat flow calls the patient chat API, while the general chat interface uses the SRLM query helper.
+- The React client also exposes the SRLM endpoint through its query helper.
+- The patient chat flow calls the patient chat API, while the general chat interface uses the SRLM query helper.
 
 ---
 
@@ -217,7 +253,8 @@ The purpose of ingestion is to turn uploaded policy documents into searchable ev
                      v
              Document COMPLETED
 
-The exact persistence/indexing implementation has separate services for document content, chunks, embeddings, and vector-store operations. The important system-design point is that the upload request does not perform all expensive processing synchronously.
+- The exact persistence/indexing implementation has separate services for document content, chunks, embeddings, and vector-store operations.
+- The important system-design point is that the upload request does not perform all expensive processing synchronously.
 
 ## 3.2 Why RabbitMQ is used
 
@@ -298,7 +335,8 @@ Example:
 
 The overlap reduces the chance that information near a chunk boundary is completely separated.
 
-For a future document-quality improvement, structure-aware clause/table chunking could be considered. That is not part of the current V1 implementation.
+- For a future document-quality improvement, structure-aware clause/table chunking could be considered.
+- That is not part of the current V1 implementation.
 
 ---
 
@@ -729,7 +767,8 @@ If a distance is supplied, the current implementation converts cosine distance u
 
     similarity = 1 - distance / 2
 
-When an explicit similarity signal is unavailable, the service can fall back to a rank-decayed score. That fallback should not be described as actual cosine similarity.
+- When an explicit similarity signal is unavailable, the service can fall back to a rank-decayed score.
+- That fallback should not be described as actual cosine similarity.
 
 ---
 
@@ -864,7 +903,8 @@ Contradiction detection checks the candidate reasoning against retrieved evidenc
 
 Important implementation detail:
 
-The current SRLM code executes reflection and contradiction detection sequentially. A comment may describe them as parallel, but the current runtime code should not be presented as parallel execution.
+- The current SRLM code executes reflection and contradiction detection sequentially.
+- A comment may describe them as parallel, but the current runtime code should not be presented as parallel execution.
 
 ## 15.4 Scoring
 
@@ -977,7 +1017,8 @@ Conceptually:
       v
     Future query can use session context
 
-This is part of the application-level conversation flow. It should not be confused with the vector database, which stores document evidence.
+- This is part of the application-level conversation flow.
+- It should not be confused with the vector database, which stores document evidence.
 
 ---
 
@@ -1764,15 +1805,21 @@ Do not describe a V2 optimization as an existing V1 feature, and do not claim a 
 
 ---
 
-## Production engineering appendix: Operational hardening and RAG failure drills
+## Part 2 — Advanced production engineering appendix: Operational hardening and RAG failure drills
 
 ### What, why and where
 
-The V1/V2 architecture and implementation-versus-roadmap distinction above remain unchanged. This appendix describes recommended resilience tests and design considerations, not extra implemented functionality. In healthcare-adjacent retrieval, correctness includes authorized source access, grounded evidence, clear uncertainty and auditability rather than merely returning an answer.
+- The V1/V2 architecture and implementation-versus-roadmap distinction above remain unchanged.
+- This appendix describes recommended resilience tests and design considerations, not extra implemented functionality.
+- In healthcare-adjacent retrieval, correctness includes authorized source access, grounded evidence, clear uncertainty and auditability rather than merely returning an answer.
 
 ### Internal working and architecture
 
-Document ingest validates permissions, type/size and extracted text, chunks with stable document/version IDs, embeds and indexes with metadata. Queries enforce authorization and tenant/patient scope before retrieval, retrieve candidate chunks, validate/rerank and synthesize with citations. If dependency unavailable or evidence insufficient, return explicit degraded/insufficient-evidence state, not hallucinated treatment or coverage assertions. Index is derived; source documents and permissions authoritative. Async queue consumers should ACK after durable progress to allow recovery.
+- Document ingest validates permissions, type/size and extracted text, chunks with stable document/version IDs, embeds and indexes with metadata.
+- Queries enforce authorization and tenant/patient scope before retrieval, retrieve candidate chunks, validate/rerank and synthesize with citations.
+- If dependency unavailable or evidence insufficient, return explicit degraded/insufficient-evidence state, not hallucinated treatment or coverage assertions.
+- Index is derived; source documents and permissions authoritative.
+- Async queue consumers should ACK after durable progress to allow recovery.
 
 ```mermaid
 flowchart TD
