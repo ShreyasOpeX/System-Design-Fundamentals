@@ -103,6 +103,15 @@ Learn reusable components underlying the designs, including discovery, storage, 
 - [Distributed scheduler and task queue](docs/08-infrastructure/scheduler-task-queue.md)
 - [Observability](docs/08-infrastructure/observability.md)
 
+### [Backend and System Design Interview Question Bank](docs/09-interview-questions/README.md)
+
+68 questions with in-depth answers across messaging, Database/JPA, system design and production engineering. The 20 original interview questions are covered first, followed by related scenario-based questions.
+
+- [Kafka and Messaging](docs/09-interview-questions/kafka-messaging.md)
+- [Database and JPA](docs/09-interview-questions/database-jpa.md)
+- [System Design](docs/09-interview-questions/system-design.md)
+- [Production Engineering](docs/09-interview-questions/production.md)
+
 ## Chapter structure
 
 - **Part 1 — Foundations:** plain-language intuition, key terminology before formal definitions, core working and foundational diagrams.
@@ -125,4 +134,4 @@ Existing technical content, original architecture diagrams and detailed project 
 
 ## Documentation maintenance
 
-49 topic and case-study chapters across eight modules. Add a dedicated file for every substantial concept; use overview chapters for comparison and revision. Define terms before using them and prefer short bullet points, tables and worked examples. Preserve original case-study architecture when updating operational notes. Update both module and root indexes and check relative links before submitting a PR. Algorithms and numerical examples are illustrative unless stated otherwise; validate settings against the deployed version and measured workload.
+49 topic and case-study chapters across eight modules, plus the independent interview question bank. Add a dedicated file for every substantial concept; use overview chapters for comparison and revision. Define terms before using them and prefer short bullet points, tables and worked examples. Preserve original case-study architecture when updating operational notes. Update both module and root indexes and check relative links before submitting a PR. Algorithms and numerical examples are illustrative unless stated otherwise; validate settings against the deployed version and measured workload.
